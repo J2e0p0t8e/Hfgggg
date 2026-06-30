@@ -1,18 +1,21 @@
 {
   "expo": {
-    "name": "SatVault",
-    "slug": "satvault",
+    "name": "MaTrust",
+    "slug": "matrust",
     "version": "1.0.0",
-    "scheme": "satvault",
+    "scheme": "matrust",
     "orientation": "portrait",
-    "icon": "./assets/icon.png",
+    "icon": "./assets/logo.jpeg",
     "userInterfaceStyle": "dark",
+    "splash": {
+      "backgroundColor": "#0a0a0a"
+    },
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.satvault.app"
+      "bundleIdentifier": "com.matrust.app"
     },
     "android": {
-      "package": "com.satvault.app",
+      "package": "com.matrust.app",
       "adaptiveIcon": {
         "backgroundColor": "#0a0a0a",
         "foregroundImage": "./assets/android-icon-foreground.png",

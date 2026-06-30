@@ -1,4 +1,4 @@
-# ₿ SatVault
+# ₿ MaTrust
 
 ![React Native](https://img.shields.io/badge/React_Native-0.76-61DAFB?style=flat-square&logo=react)
 ![Expo](https://img.shields.io/badge/Expo-SDK_52-000020?style=flat-square&logo=expo)
@@ -89,8 +89,8 @@
 
 ```bash
 # 1. Cloner le dépôt
-git clone https://github.com/votre-org/satvault.git
-cd satvault
+git clone https://github.com/votre-org/matrust.git
+cd matrust
 
 # 2. Installer les dépendances
 npm install
@@ -134,7 +134,7 @@ EXPO_PUBLIC_CASHU_MINT_URL=https://mint.minibits.cash/Bitcoin
 ## 📁 Structure du projet
 
 ```
-satvault/
+matrust/
 ├── app/                        # Expo Router — routes de l'app
 │   ├── (auth)/
 │   │   ├── login.tsx           # Connexion (Magic Link Supabase)
@@ -174,4 +174,4 @@ Projet développé pour le **Bitcoin Hackathon 2026** 🏆
 
 ## 📄 License
 
-MIT © 2026 SatVault — Distribué librement, construisez dessus.
+MIT © 2026 MaTrust — Distribué librement, construisez dessus.

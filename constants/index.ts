@@ -13,7 +13,7 @@ export const COLORS = {
 export const LNBITS_URL =
   process.env.EXPO_PUBLIC_LNBITS_URL || 'https://legend.lnbits.com';
 export const SUPABASE_URL = process.env.EXPO_PUBLIC_SUPABASE_URL || '';
-export const APP_NAME = 'SatVault';
+export const APP_NAME = 'MaTrust';
 
 /** Rough XOF/BTC rate used for display only (replace with live feed). */
 export const SATS_TO_XOF_RATE = 0.33; // 1 sat ≈ 0.33 XOF (example)

@@ -1,4 +1,4 @@
-# SatVault — Suivi de progression
+# MaTrust — Suivi de progression
 
 ## Légende
 ✅ Fait | 🔄 En cours | ⬜ À faire | ❌ Bloqué

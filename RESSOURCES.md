@@ -1,4 +1,4 @@
-# SatVault — Ressources, Packages & Architecture Complète
+# MaTrust — Ressources, Packages & Architecture Complète
 
 > Document de référence technique exhaustif. À consulter en priorité avant de toucher au code.
 > Mis à jour au : **2026-06-30**
@@ -11,13 +11,14 @@
 2. [Toutes les dépendances](#2-toutes-les-dépendances)
    - 2.1 [Dépendances de production](#21-dépendances-de-production)
    - 2.2 [Dépendances de développement](#22-dépendances-de-développement)
-3. [Architecture du projet](#3-architecture-du-projet)
-4. [Structure complète des fichiers](#4-structure-complète-des-fichiers)
-5. [Fichiers de configuration détaillés](#5-fichiers-de-configuration-détaillés)
-6. [Système de routing — Expo Router v4](#6-système-de-routing--expo-router-v4)
-7. [Gestion d'état — Zustand](#7-gestion-détat--zustand)
-8. [Types TypeScript](#8-types-typescript)
-9. [Couche de données — lib/](#9-couche-de-données--lib)
+3. [Stacks par fonctionnalité](#3-stacks-par-fonctionnalité)
+4. [Architecture du projet](#4-architecture-du-projet)
+5. [Structure complète des fichiers](#5-structure-complète-des-fichiers)
+6. [Fichiers de configuration détaillés](#6-fichiers-de-configuration-détaillés)
+7. [Système de routing — Expo Router v4](#7-système-de-routing--expo-router-v4)
+8. [Gestion d'état — Zustand](#8-gestion-détat--zustand)
+9. [Types TypeScript](#9-types-typescript)
+10. [Couche de données — lib/](#10-couche-de-données--lib)
 10. [Hooks](#10-hooks)
 11. [Constantes & Thème](#11-constantes--thème)
 12. [Variables d'environnement](#12-variables-denvironnement)
@@ -42,7 +43,18 @@
 | **Shell** | sh (Git Bash) |
 | **Cible** | iOS & Android |
 
-> **Note importante :** Le projet utilise `--legacy-peer-deps` pour l'installation des packages à cause d'un conflit entre les dépendances web de `expo-router` (vaul → @radix-ui) et l'absence de `react-dom` dans un contexte React Native. Toujours utiliser `npm install --legacy-peer-deps` pour ajouter de nouveaux packages.
+> **Note :** Toujours utiliser `npm install --legacy-peer-deps` pour ajouter de nouveaux packages (conflit peer deps expo-router ↔ react-dom).
+
+### Changement d'architecture — Migration Supabase → Neon + Clerk + Hono
+
+| Avant (Supabase) | Après |
+|---|---|
+| Supabase Auth | **Clerk** (`@clerk/clerk-expo`) |
+| Supabase PostgreSQL | **Neon** (PostgreSQL serverless) + **Drizzle ORM** |
+| Supabase Edge Functions | **Hono.js** sur **Vercel** (`server/`) |
+| Supabase Realtime | Polling / Webhooks |
+| `@supabase/supabase-js` | `@clerk/clerk-expo` + `lib/api.ts` (axios) |
+| `lib/supabase.ts` | `lib/api.ts` (client HTTP vers notre backend) |
 
 ---
 
@@ -101,11 +113,14 @@
 | `expo-secure-store` | ~56.0.4 | Stockage sécurisé chiffré sur l'appareil (Keychain iOS / Android Keystore). Utilisé pour les tokens JWT et les clés API sensibles. | https://docs.expo.dev/versions/v56.0.0/sdk/securestore/ |
 | `@react-native-async-storage/async-storage` | 2.2.0 | Stockage clé-valeur persistant non chiffré. Utilisé comme adapter de session pour le client Supabase. | https://react-native-async-storage.github.io/async-storage/ |
 
-#### Backend — Supabase
+#### Backend — Neon + Drizzle + Clerk
 
 | Package | Version | Rôle | Documentation |
 |---|---|---|---|
-| `@supabase/supabase-js` | ^2.108.2 | Client officiel Supabase. Gère : Auth (signIn/signUp/signOut), PostgreSQL via RLS, Edge Functions, Realtime subscriptions. Configuré dans `lib/supabase.ts`. | https://supabase.com/docs/reference/javascript |
+| `@clerk/clerk-expo` | ^2.x | Auth Expo — gère email/password, JWT, session persistante via expo-secure-store. Fournit `useSignIn`, `useSignUp`, `useAuth`, `useUser`. | https://clerk.com/docs/references/expo/overview |
+| `@neondatabase/serverless` | ^1.x | Driver PostgreSQL serverless pour Neon. Utilisé côté serveur (server/) uniquement. Compatible Vercel Edge / Node.js. | https://neon.tech/docs/serverless/serverless-driver |
+| `drizzle-orm` | ^0.45.x | ORM TypeScript type-safe pour PostgreSQL. Génère les types depuis le schéma. Utilisé côté serveur uniquement. | https://orm.drizzle.team |
+| `drizzle-kit` | ^0.31.x | CLI Drizzle — génère les migrations SQL, push le schéma vers Neon. `npx drizzle-kit push`. | https://orm.drizzle.team/docs/kit-overview |
 
 #### Bitcoin / Lightning
 
@@ -133,7 +148,162 @@
 
 ---
 
-## 3. Architecture du projet
+## 3. Stacks par fonctionnalité
+
+> Pour chaque écran ou feature, voici exactement quels packages utiliser et comment les combiner.
+
+---
+
+### 🔐 Authentification (login / register)
+
+| Besoin | Package | Comment |
+|---|---|---|
+| Formulaires | React Native (`TextInput`, `useState`) | Pas de lib externe, state local suffit |
+| Appel Auth | `@supabase/supabase-js` | `supabase.auth.signInWithPassword()` / `signUp()` |
+| Persistance session | `@react-native-async-storage/async-storage` | Passé comme `storage` adapter au client Supabase |
+| Stockage JWT | `expo-secure-store` | Pour les tokens sensibles (optionnel, AsyncStorage suffit pour le MVP) |
+| État global | `zustand` → `authStore` | `signIn`, `signUp`, `signOut`, `session`, `user` |
+| Navigation post-auth | `expo-router` → `router.replace()` | AuthGuard dans `_layout.tsx` gère les redirections |
+| Styles | `nativewind` → `className=` | Thème sombre, champs, boutons CTA orange |
+
+**Flux exact :**
+```
+TextInput → handleSubmit → useAuthStore.signIn() → supabase.auth → setSession() → AuthGuard redirige
+```
+
+---
+
+### 🏠 Dashboard (solde + historique)
+
+| Besoin | Package | Comment |
+|---|---|---|
+| Affichage solde | `zustand` → `walletStore` | `balanceSats`, `balanceXof`, `fetchBalance()` |
+| Appel LNbits | `axios` → `lib/lnbits.ts` | `getWalletBalance(apiKey)` — GET /api/v1/wallet |
+| Taux XOF/BTC | `constants/index.ts` → `SATS_TO_XOF_RATE` | Statique pour l'instant, remplacer par Flash API |
+| Cache & refresh | `@tanstack/react-query` | `useQuery` avec `queryKey: ['balance']`, `staleTime: 30s` |
+| Pull-to-refresh | React Native `RefreshControl` | Intégré dans `ScrollView` |
+| Liste transactions | `FlatList` RN ou `ScrollView` | Max 5 transactions affichées |
+| Styles | `nativewind` | Cards `bg-[#1a1a1a]`, montants verts/rouges |
+
+---
+
+### ⚡ Transferts Lightning (envoyer / recevoir)
+
+| Besoin | Package | Comment |
+|---|---|---|
+| Scanner QR (invoice bolt11) | `expo-camera` | `CameraView` avec `onBarcodeScanned` |
+| Générer QR (invoice à recevoir) | `react-native-qrcode-svg` | `<QRCode value={bolt11} size={220} />` |
+| Créer invoice | `axios` → `lib/lnbits.ts` → `createInvoice()` | POST /api/v1/payments { out: false } |
+| Payer invoice | **Supabase Edge Function** `pay-invoice` | Jamais via `lib/lnbits.ts` directement (sécurité) |
+| Validation biométrique avant envoi | `expo-local-authentication` | `LocalAuthentication.authenticateAsync()` |
+| Retour haptique confirmation | `expo-haptics` | `Haptics.notificationAsync(SUCCESS)` |
+| État local écran | `useState` (local, pas Zustand) | Montant, memo, bolt11 saisi |
+| Rafraîchir solde après envoi | `walletStore.fetchBalance()` | Appel direct après paiement confirmé |
+
+**Flux envoi :**
+```
+Saisie bolt11 → expo-local-authentication → Edge Function pay-invoice → Haptics SUCCESS → fetchBalance()
+```
+
+**Flux réception :**
+```
+Saisir montant + memo → lib/lnbits.ts createInvoice() → react-native-qrcode-svg affiche QR → polling statut
+```
+
+---
+
+### 🎯 Épargne programmée
+
+| Besoin | Package | Comment |
+|---|---|---|
+| Lister objectifs | `@supabase/supabase-js` | `supabase.from('savings').select('*').eq('user_id', uid)` |
+| Créer objectif | **Edge Function** `create-savings-goal` | Crée wallet LNbits isolé + chiffre clé via Vault |
+| Déposer vers objectif | **Edge Function** `deposit-to-savings` | Transfert interne wallet principal → wallet épargne |
+| Débloquer / retirer | **Edge Function** `unlock-savings` | Vérifie `locked_until <= NOW()` — retourne 403 sinon |
+| Barre de progression | `View` + `style={{ width: pct + '%' }}` | NativeWind pour les couleurs, style= pour le % dynamique |
+| Sélection date | `@react-native-community/datetimepicker` (à installer) | Date picker natif iOS/Android |
+| Notifications déblocage | `expo-notifications` + `supabase Realtime` | Supabase notifie quand `status` passe à `UNLOCKED` |
+| Cache liste | `@tanstack/react-query` | `useQuery(['savings'])`, invalidation après mutation |
+
+**Règle de sécurité absolue :**
+> Le déblocage des fonds passe **obligatoirement** par l'Edge Function. Le mobile ne peut pas contourner la vérification `locked_until`. Si la date n'est pas atteinte → **HTTP 403**.
+
+---
+
+### 📦 Cashu — Vouchers hors-ligne
+
+| Besoin | Package | Comment |
+|---|---|---|
+| Générer token Cashu | `@cashu/cashu-ts` | `CashuMint`, `CashuWallet`, `wallet.send(amount, proofs)` |
+| Racheter token | `@cashu/cashu-ts` | `wallet.receive(token)` → crédite le wallet LNbits |
+| Afficher token en QR | `react-native-qrcode-svg` | `<QRCode value={cashuToken} />` |
+| Scanner token QR | `expo-camera` | Même composant que pour les invoices |
+| Copier token (texte) | `expo-clipboard` (à installer) | `Clipboard.setStringAsync(token)` |
+| Mint LNbits | LNbits Cashu extension | Le mint Cashu tourne sur legend.lnbits.com |
+
+**Principe Cashu en 3 étapes :**
+```
+1. GÉNÉRATION  : wallet.send(1000 sats) → token Cashu (string) → QR code affiché
+2. TRANSMISSION: QR partagé sans internet (photo, SMS, papier...)
+3. RACHAT      : destinataire scan QR → wallet.receive(token) → sats crédités
+```
+
+---
+
+### 🔔 Notifications push
+
+| Besoin | Package | Comment |
+|---|---|---|
+| Permission | `expo-notifications` | `requestPermissionsAsync()` au premier lancement |
+| Token push | `expo-notifications` | `getExpoPushTokenAsync()` → sauvegarder dans Supabase `users` |
+| Écoute Realtime | `@supabase/supabase-js` Realtime | `supabase.channel('savings').on('UPDATE', ...)` |
+| Notif locale | `expo-notifications` | `scheduleNotificationAsync()` quand objectif débloqué |
+
+---
+
+### 🗄️ Backend — Supabase Edge Functions
+
+> Ces fonctions sont en **TypeScript/Deno**, déployées sur Supabase. Elles constituent tout le backend.
+
+| Fonction | Déclencheur | Ce qu'elle fait |
+|---|---|---|
+| `on-user-created` | Trigger DB post-inscription Auth | Crée wallet LNbits principal, chiffre clé via Vault, INSERT users |
+| `pay-invoice` | Appel HTTP depuis transfer.tsx | Récupère clé LNbits depuis Vault, paye bolt11, INSERT transaction |
+| `create-savings-goal` | Appel HTTP depuis savings/new.tsx | Crée wallet LNbits secondaire, chiffre clé, INSERT savings |
+| `deposit-to-savings` | Appel HTTP depuis savings/[id].tsx | Transfert interne entre wallets LNbits, UPDATE savings.current_amount |
+| `unlock-savings` | Appel HTTP depuis savings/[id].tsx | Vérifie locked_until, transfert retour, UPDATE savings.status |
+| `get-exchange-rate` | Appel HTTP depuis dashboard.tsx | Appelle Flash Sandbox, retourne taux XOF/BTC |
+
+**Stack Edge Functions :**
+- Runtime : **Deno** (pas Node.js)
+- Langage : **TypeScript**
+- Auth : JWT Supabase vérifié automatiquement (`Authorization: Bearer <token>`)
+- Secrets : Variables d'env Supabase (jamais dans le code)
+- Deploy : `supabase functions deploy nom-fonction`
+
+---
+
+### 📱 UI — Quand utiliser quoi
+
+| Situation | Utiliser |
+|---|---|
+| Layout, containers, padding | `View` + NativeWind `className=` |
+| Texte | `Text` + NativeWind |
+| Boutons simples | `TouchableOpacity` + NativeWind |
+| Boutons avec ripple (Material) | `react-native-paper` → `Button` |
+| Inputs | `TextInput` + NativeWind |
+| Dialogs / Modals | `react-native-paper` → `Portal` + `Dialog` |
+| Listes longues | `FlatList` RN (performances) |
+| Listes courtes | `ScrollView` + `.map()` |
+| Icônes | `@expo/vector-icons` (inclus dans Expo) |
+| Animations légères | NativeWind + CSS transitions |
+| Animations complexes (gestes) | `react-native-reanimated` |
+| Safe area (encoches) | `SafeAreaView` de `react-native-safe-area-context` |
+| Keyboard avoidance | `KeyboardAvoidingView` RN |
+
+---
+
+## 4. Architecture du projet
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐
@@ -186,7 +356,7 @@ Toute la logique métier sensible vit dans les **Supabase Edge Functions** (Type
 
 ---
 
-## 4. Structure complète des fichiers
+## 5. Structure complète des fichiers
 
 ```
 projet-forge/
@@ -267,27 +437,27 @@ projet-forge/
 
 ---
 
-## 5. Fichiers de configuration détaillés
+## 6. Fichiers de configuration détaillés
 
 ### `app.json` — Configuration Expo
 
 ```json
 {
   "expo": {
-    "name": "SatVault",          // Nom affiché sur l'écran d'accueil iOS/Android
-    "slug": "satvault",          // Identifiant unique Expo (URL-safe)
+    "name": "MaTrust",          // Nom affiché sur l'écran d'accueil iOS/Android
+    "slug": "matrust",          // Identifiant unique Expo (URL-safe)
     "version": "1.0.0",          // Version de l'application
-    "scheme": "satvault",        // Schéma de deep link (satvault://...) — REQUIS par expo-router
+    "scheme": "matrust",        // Schéma de deep link (matrust://...) — REQUIS par expo-router
     "orientation": "portrait",   // Bloque la rotation
     "userInterfaceStyle": "dark", // Force le thème sombre système
 
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.satvault.app"  // Identifiant App Store
+      "bundleIdentifier": "com.matrust.app"  // Identifiant App Store
     },
 
     "android": {
-      "package": "com.satvault.app",           // Identifiant Play Store
+      "package": "com.matrust.app",           // Identifiant Play Store
       "adaptiveIcon": { ... },                 // Icônes adaptatives Android
       "predictiveBackGestureEnabled": false    // Désactive le geste retour prédictif
     },
@@ -442,7 +612,7 @@ Permet à TypeScript d'accepter `import '../global.css'` sans erreur.
 
 ---
 
-## 6. Système de routing — Expo Router v4
+## 7. Système de routing — Expo Router v4
 
 Expo Router utilise une convention **file-based routing** : la structure des dossiers dans `app/` **est** la structure des routes.
 
@@ -502,7 +672,7 @@ router.push('/savings/[id]', { id: '123' });
 
 ---
 
-## 7. Gestion d'état — Zustand
+## 8. Gestion d'état — Zustand
 
 ### `store/authStore.ts`
 
@@ -549,7 +719,7 @@ Gère le solde et les transactions du wallet LNbits principal.
 
 ---
 
-## 8. Types TypeScript
+## 9. Types TypeScript
 
 Tous dans `types/index.ts`.
 
@@ -586,7 +756,7 @@ interface User {
   name: string;
   phone: string;
   lnbits_wallet_id: string; // Clé API du wallet LNbits principal (récupérée via Supabase Vault)
-  lnurl_address: string;    // Ex: "prenom@satvault.app"
+  lnurl_address: string;    // Ex: "prenom@matrust.app"
 }
 
 interface Session {
@@ -626,7 +796,7 @@ interface Invoice {
 
 ---
 
-## 9. Couche de données — `lib/`
+## 10. Couche de données — `lib/`
 
 ### `lib/supabase.ts` — Client Supabase
 
@@ -674,7 +844,7 @@ Chaque appel passe le header `X-Api-Key: <walletApiKey>`.
 
 ---
 
-## 10. Hooks
+## 11. Hooks
 
 ### `hooks/useAuth.ts`
 
@@ -691,7 +861,7 @@ Monte une souscription Supabase `onAuthStateChange` pour synchroniser automatiqu
 
 ---
 
-## 11. Constantes & Thème
+## 12. Constantes & Thème
 
 ### `constants/index.ts`
 
@@ -712,7 +882,7 @@ export const COLORS = {
 // URLs des services
 export const LNBITS_URL = process.env.EXPO_PUBLIC_LNBITS_URL || 'https://legend.lnbits.com';
 export const SUPABASE_URL = process.env.EXPO_PUBLIC_SUPABASE_URL || '';
-export const APP_NAME = 'SatVault';
+export const APP_NAME = 'MaTrust';
 
 // Taux de conversion (à remplacer par l'API Flash Sandbox)
 export const SATS_TO_XOF_RATE = 0.33; // 1 sat ≈ 0.33 XOF (exemple statique)
@@ -722,7 +892,7 @@ export const SATS_TO_XOF_RATE = 0.33; // 1 sat ≈ 0.33 XOF (exemple statique)
 
 ---
 
-## 12. Variables d'environnement
+## 13. Variables d'environnement
 
 Expo expose les variables préfixées `EXPO_PUBLIC_` au code JS/TS via `process.env`.
 
@@ -741,7 +911,7 @@ Expo expose les variables préfixées `EXPO_PUBLIC_` au code JS/TS via `process.
 
 ---
 
-## 13. Scripts npm
+## 14. Scripts npm
 
 ```json
 {
@@ -772,7 +942,7 @@ npx expo start --clear
 
 ---
 
-## 14. Services externes
+## 15. Services externes
 
 ### LNbits — `https://legend.lnbits.com`
 
@@ -792,7 +962,7 @@ npx expo start --clear
 
 ### Supabase
 
-| Feature | Usage dans SatVault |
+| Feature | Usage dans MaTrust |
 |---|---|
 | **Auth** | Inscription, connexion, JWT, gestion des sessions |
 | **PostgreSQL** | Tables `users`, `savings`, `transactions` |
@@ -811,7 +981,7 @@ CREATE TABLE users (
   phone            TEXT,
   lnbits_wallet_id TEXT,           -- ID du wallet principal
   lnbits_vault_key TEXT,           -- Référence Vault (jamais la clé en clair)
-  lnurl_address    TEXT,           -- prenom@satvault.app
+  lnurl_address    TEXT,           -- prenom@matrust.app
   created_at       TIMESTAMPTZ DEFAULT NOW()
 );
 
@@ -871,14 +1041,14 @@ CREATE TABLE transactions (
 
 | Élément | Détail |
 |---|---|
-| **Format** | `prenom@satvault.app` (comme une adresse email) |
+| **Format** | `prenom@matrust.app` (comme une adresse email) |
 | **Rôle** | Remplace les longues invoices bolt11 pour les paiements récurrents |
 | **Stocké dans** | `users.lnurl_address` en base Supabase |
 | **Statut** | Type déclaré, implémentation à faire (nécessite un serveur DNS /.well-known) |
 
 ---
 
-## 15. Flux de données complet
+## 16. Flux de données complet
 
 ### Flux d'inscription
 
@@ -965,7 +1135,7 @@ savings/[id].tsx → bouton "Retirer"
 
 ---
 
-## 16. Conventions & patterns
+## 17. Conventions & patterns
 
 ### Alias d'import `@/`
 
@@ -1033,5 +1203,5 @@ try {
 
 ---
 
-*Document généré pour SatVault — Hackathon 2026*
+*Document généré pour MaTrust — Hackathon 2026*
 *Maintenir à jour à chaque ajout de dépendance ou changement d'architecture*

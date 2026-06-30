@@ -1,4 +1,4 @@
-# SatVault — Documentation Technique du Projet
+# MaTrust — Documentation Technique du Projet
 
 > Application mobile de transfert et d'épargne programmée en Bitcoin pour l'Afrique de l'Ouest
 
@@ -20,7 +20,7 @@
 
 ## 1. Vue d'ensemble
 
-**SatVault** est une application mobile (iOS & Android) construite sur le **Lightning Network** qui permet à des utilisateurs en Afrique de l'Ouest de :
+**MaTrust** est une application mobile (iOS & Android) construite sur le **Lightning Network** qui permet à des utilisateurs en Afrique de l'Ouest de :
 
 - **Envoyer et recevoir des sats** instantanément via Lightning
 - **Épargner en Bitcoin** avec des objectifs bloqués dans le temps
@@ -33,7 +33,7 @@ Chaque utilisateur dispose d'**un seul wallet LNbits** qui sert de base aux deux
 
 ## 2. Problèmes résolus
 
-| Problème | Solution SatVault |
+| Problème | Solution MaTrust |
 |---|---|
 | Transferts traditionnels chers et lents | Lightning Network — instantané, frais quasi nuls |
 | Difficulté à épargner (argent trop accessible) | Épargne bloquée à objectif — fonds inaccessibles jusqu'à la date choisie |
@@ -51,7 +51,7 @@ Chaque utilisateur dispose d'**un seul wallet LNbits** qui sert de base aux deux
 - Historique des transactions
 
 ### 3.2 Transferts
-- Envoi vers une **adresse Lightning** ou **adresse LNURL** (`prenom@satvault.app`)
+- Envoi vers une **adresse Lightning** ou **adresse LNURL** (`prenom@matrust.app`)
 - Scanner de QR code pour les invoices
 - Mémo facultatif sur chaque transfert
 - Confirmation biométrique (Face ID / empreinte) avant envoi
@@ -211,8 +211,8 @@ Utilisateur
 ### 6.4 LNURL — Adresses lisibles
 
 - **Rôle :** Adresses de paiement humainement lisibles
-- **Format :** `prenom@satvault.app`
-- **Avantage UX :** Remplace les longues invoices bolt11 pour les paiements fréquents entre utilisateurs SatVault
+- **Format :** `prenom@matrust.app`
+- **Avantage UX :** Remplace les longues invoices bolt11 pour les paiements fréquents entre utilisateurs MaTrust
 
 ---
 
@@ -249,7 +249,7 @@ name              TEXT
 phone             TEXT
 lnbits_wallet_id  TEXT       ← ID du wallet principal LNbits
 lnbits_vault_key  TEXT       ← Référence Supabase Vault (jamais la clé en clair)
-lnurl_address     TEXT       ← prenom@satvault.app
+lnurl_address     TEXT       ← prenom@matrust.app
 created_at        TIMESTAMP
 ```
 
@@ -299,4 +299,4 @@ created_at    TIMESTAMP
 
 ---
 
-*Document généré pour le hackathon SatVault — 2026*
+*Document généré pour le hackathon MaTrust — 2026*

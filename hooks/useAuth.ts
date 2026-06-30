@@ -1,56 +1,32 @@
-import { useEffect } from 'react';
-import { supabase } from '@/lib/supabase';
-import { useAuthStore } from '@/store/authStore';
-import type { User, Session } from '@/types';
+import { useEffect } from "react";
+import { useAuth as useClerkAuth, useUser } from "@clerk/clerk-expo";
+import { useAppUserStore } from "@/store/authStore";
+import { setAuthToken } from "@/lib/api";
 
 /**
- * Subscribes to Supabase auth state changes and keeps the Zustand store in sync.
- * Mount this once at the root layout level.
+ * Hook principal d'auth — synchronise le token Clerk avec axios
+ * et fetche le profil app depuis Neon.
+ * À monter une seule fois au niveau du RootLayout.
  */
-export function useAuth() {
-  const { setSession, signOut } = useAuthStore();
+export function useAppAuth() {
+  const { isSignedIn, isLoaded, getToken } = useClerkAuth();
+  const { user: clerkUser } = useUser();
+  const { fetchAppUser, clearAppUser } = useAppUserStore();
 
   useEffect(() => {
-    // Hydrate store from the persisted session on first mount
-    supabase.auth.getSession().then(({ data }) => {
-      if (data.session) {
-        setSession(buildSession(data.session));
-      }
-    });
+    if (!isLoaded) return;
 
-    // Listen for future sign-in / sign-out events
-    const { data: listener } = supabase.auth.onAuthStateChange(
-      (_event, supabaseSession) => {
-        setSession(supabaseSession ? buildSession(supabaseSession) : null);
-      },
-    );
+    if (isSignedIn) {
+      // Injecter le token Clerk dans les requêtes API puis fetcher le profil
+      getToken().then((token: string | null) => {
+        setAuthToken(token);
+        fetchAppUser();
+      });
+    } else {
+      setAuthToken(null);
+      clearAppUser();
+    }
+  }, [isSignedIn, isLoaded]);
 
-    return () => {
-      listener.subscription.unsubscribe();
-    };
-  }, [setSession]);
-
-  return useAuthStore();
-}
-
-// ─── Internal helper ──────────────────────────────────────────────────────────
-
-function buildSession(raw: {
-  access_token: string;
-  user: {
-    id: string;
-    email?: string;
-    user_metadata?: Record<string, unknown>;
-  };
-}): Session {
-  const appUser: User = {
-    id: raw.user.id,
-    email: raw.user.email ?? '',
-    name: (raw.user.user_metadata?.name as string) ?? '',
-    phone: (raw.user.user_metadata?.phone as string) ?? '',
-    lnbits_wallet_id:
-      (raw.user.user_metadata?.lnbits_wallet_id as string) ?? '',
-    lnurl_address: (raw.user.user_metadata?.lnurl_address as string) ?? '',
-  };
-  return { access_token: raw.access_token, user: appUser };
+  return { isSignedIn, isLoaded, clerkUser };
 }
