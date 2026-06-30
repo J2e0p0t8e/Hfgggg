@@ -1,0 +1,12 @@
+{
+  "/_not-found/page": "app/_not-found/page.js",
+  "/(auth)/sign-in/[[...sign-in]]/page": "app/(auth)/sign-in/[[...sign-in]]/page.js",
+  "/(auth)/sign-up/[[...sign-up]]/page": "app/(auth)/sign-up/[[...sign-up]]/page.js",
+  "/page": "app/page.js",
+  "/(dashboard)/cashu/page": "app/(dashboard)/cashu/page.js",
+  "/(dashboard)/dashboard/page": "app/(dashboard)/dashboard/page.js",
+  "/(dashboard)/savings/new/page": "app/(dashboard)/savings/new/page.js",
+  "/(dashboard)/savings/[id]/page": "app/(dashboard)/savings/[id]/page.js",
+  "/(dashboard)/savings/page": "app/(dashboard)/savings/page.js",
+  "/(dashboard)/transfer/page": "app/(dashboard)/transfer/page.js"
+}
