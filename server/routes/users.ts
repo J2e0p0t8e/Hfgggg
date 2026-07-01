@@ -2,10 +2,10 @@ import { Hono } from 'hono';
 import { getAuth } from '@hono/clerk-auth';
 import { eq } from 'drizzle-orm';
 import { db } from '../db/index';
-import { users } from '../../db/schema';
+import { users } from '../db/schema';
 import { requireAuth } from '../middleware/auth';
 
-const LNBITS_URL = process.env.LNBITS_URL ?? 'https://legend.lnbits.com';
+const LNBITS_URL = process.env.LNBITS_URL ?? 'https://culturedlollies2.lnbits.com';
 const LNBITS_ADMIN_KEY = process.env.LNBITS_ADMIN_KEY ?? '';
 
 const app = new Hono();

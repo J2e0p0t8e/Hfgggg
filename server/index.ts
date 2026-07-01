@@ -7,8 +7,9 @@ import walletRoutes from './routes/wallet';
 import savingsRoutes from './routes/savings';
 import paymentsRoutes from './routes/payments';
 import exchangeRoutes from './routes/exchange';
+import kpayRoutes from './routes/kpay';
 
-export const app = new Hono();
+const app = new Hono();
 
 // ── Global middleware ─────────────────────────────────────────────────────────
 app.use('*', logger());
@@ -16,7 +17,7 @@ app.use(
   '*',
   cors({
     origin: '*',
-    allowHeaders: ['Content-Type', 'Authorization'],
+      allowHeaders: ['Content-Type', 'Authorization', 'X-K-PAY-Signature', 'X-KPAY-Signature'],
     allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   }),
 );
@@ -29,9 +30,11 @@ app.route('/api/wallet', walletRoutes);
 app.route('/api/savings', savingsRoutes);
 app.route('/api/payments', paymentsRoutes);
 app.route('/api/exchange', exchangeRoutes);
+app.route('/api/kpay', kpayRoutes);
+app.route('/api/webhooks', kpayRoutes);
 
 // ── Health check ──────────────────────────────────────────────────────────────
 app.get('/health', (c) => c.json({ status: 'ok' }));
 
-// ── Export default pour Vercel ─────────────────────────────────────────────
+// ── Export pour Vercel ────────────────────────────────────────────────────
 export default app;

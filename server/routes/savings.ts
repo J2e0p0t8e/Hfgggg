@@ -2,43 +2,39 @@ import { Hono } from "hono";
 import { getAuth } from "@hono/clerk-auth";
 import { eq, and } from "drizzle-orm";
 import { db } from "../db/index";
-import { users, savings } from "../../db/schema";
+import { users, savings } from "../db/schema";
 import { requireAuth } from "../middleware/auth";
+import type { DbSavings } from "../db/schema";
+import { internalTransfer } from "../lib/lnbits";
 
-const LNBITS_URL = process.env.LNBITS_URL ?? "https://legend.lnbits.com";
+/**
+ * Convertit un enregistrement Drizzle (camelCase) vers le format
+ * snake_case attendu par le client mobile (SavingsGoal).
+ */
+function toClientGoal(g: DbSavings) {
+  return {
+    id:                   g.id,
+    user_id:              g.userId,
+    name:                 g.name,
+    emoji:                g.emoji,
+    target_amount_sats:   g.targetAmountSats,
+    current_amount_sats:  g.currentAmountSats ?? 0,
+    locked_until:         g.lockedUntil instanceof Date
+                            ? g.lockedUntil.toISOString()
+                            : String(g.lockedUntil),
+    status:               g.status,
+    created_at:           g.createdAt instanceof Date
+                            ? g.createdAt.toISOString()
+                            : String(g.createdAt),
+  };
+}
+
+const LNBITS_URL = process.env.LNBITS_URL ?? "https://culturedlollies2.lnbits.com";
 const LNBITS_ADMIN_KEY = process.env.LNBITS_ADMIN_KEY ?? "";
 
 const app = new Hono();
 
 app.use("*", requireAuth);
-
-/** Transfère des sats entre deux wallets LNbits (via invoice interne). */
-async function internalTransfer(
-  fromKey: string,
-  toKey: string,
-  amountSats: number,
-  memo: string,
-): Promise<void> {
-  // 1. Créer une invoice sur le wallet destinataire
-  const invoiceRes = await fetch(`${LNBITS_URL}/api/v1/payments`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "X-Api-Key": toKey },
-    body: JSON.stringify({ out: false, amount: amountSats, memo }),
-  });
-  if (!invoiceRes.ok)
-    throw new Error("Impossible de créer invoice de transfert");
-  const { payment_request } = (await invoiceRes.json()) as {
-    payment_request: string;
-  };
-
-  // 2. Payer l'invoice depuis le wallet source
-  const payRes = await fetch(`${LNBITS_URL}/api/v1/payments`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "X-Api-Key": fromKey },
-    body: JSON.stringify({ out: true, bolt11: payment_request }),
-  });
-  if (!payRes.ok) throw new Error("Paiement du transfert échoué");
-}
 
 /**
  * GET /api/savings
@@ -51,7 +47,7 @@ app.get("/", async (c) => {
     .from(savings)
     .where(eq(savings.userId, auth!.userId!));
 
-  return c.json(goals);
+  return c.json(goals.map(toClientGoal));
 });
 
 /**
@@ -116,7 +112,7 @@ app.post("/", async (c) => {
     })
     .returning();
 
-  return c.json(goal, 201);
+  return c.json(toClientGoal(goal), 201);
 });
 
 /**
@@ -173,7 +169,7 @@ app.post("/:id/deposit", async (c) => {
     .where(eq(savings.id, goalId))
     .returning();
 
-  return c.json(updated);
+  return c.json(toClientGoal(updated));
 });
 
 /**
@@ -238,7 +234,7 @@ app.post("/:id/unlock", async (c) => {
     .where(eq(savings.id, goalId))
     .returning();
 
-  return c.json(updated);
+  return c.json(toClientGoal(updated));
 });
 
 export default app;

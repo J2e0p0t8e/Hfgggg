@@ -2,11 +2,11 @@ import { Hono } from 'hono';
 import { getAuth } from '@hono/clerk-auth';
 import { eq } from 'drizzle-orm';
 import { db } from '../db/index';
-import { users, transactions } from '../../db/schema';
+import { users, transactions } from '../db/schema';
 import { requireAuth } from '../middleware/auth';
-import { TransactionType, TransactionStatus } from '../../types/index';
+import { TransactionType, TransactionStatus } from '../types/index';
 
-const LNBITS_URL = process.env.LNBITS_URL ?? 'https://legend.lnbits.com';
+const LNBITS_URL = process.env.LNBITS_URL ?? 'https://culturedlollies2.lnbits.com';
 
 const app = new Hono();
 
@@ -79,8 +79,9 @@ app.get('/transactions', async (c) => {
 
   const mapped = payments.map((p) => ({
     id: p.checking_id,
+    user_id: user.id,
     type: p.amount < 0 ? TransactionType.SEND : TransactionType.RECEIVE,
-    amountSats: Math.abs(Math.floor(p.amount / 1000)),
+    amount_sats: Math.abs(Math.floor(p.amount / 1000)),
     memo: p.memo,
     bolt11: p.bolt11,
     status:
@@ -89,7 +90,7 @@ app.get('/transactions', async (c) => {
         : p.status === 'pending'
           ? TransactionStatus.PENDING
           : TransactionStatus.FAILED,
-    createdAt: new Date(p.time * 1000).toISOString(),
+    created_at: new Date(p.time * 1000).toISOString(),
   }));
 
   return c.json(mapped);
@@ -192,6 +193,138 @@ app.post('/pay', async (c) => {
   });
 
   return c.json({ paymentHash: data.payment_hash });
+});
+
+/**
+ * POST /api/wallet/lnurl-pay
+ * Résout une adresse Lightning (LNURL ou user@domain) et paie.
+ * Body: { address: string, amountSats: number, comment?: string }
+ *
+ * Flux :
+ *  1. Decode l'adresse → LNURL-pay endpoint
+ *  2. Fetch les métadonnées du endpoint
+ *  3. Demande une invoice pour le montant
+ *  4. Paie l'invoice via LNbits
+ */
+app.post('/lnurl-pay', async (c) => {
+  const auth = getAuth(c);
+  const user = await getUserWithKey(auth!.userId!);
+
+  if (!user?.lnbitsVaultKey) {
+    return c.json({ error: 'Wallet non configuré' }, 404);
+  }
+
+  const { address, amountSats, comment } = await c.req.json<{
+    address: string;
+    amountSats: number;
+    comment?: string;
+  }>();
+
+  if (!address || !amountSats || amountSats <= 0) {
+    return c.json({ error: 'address et amountSats sont requis' }, 400);
+  }
+
+  // ── Étape 1 : résoudre l'adresse Lightning (user@domain) ──────────────────
+  let lnurlEndpoint: string;
+
+  if (address.includes('@')) {
+    // Format : user@domain.com → /.well-known/lnurlp/user
+    const [name, domain] = address.split('@');
+    lnurlEndpoint = `https://${domain}/.well-known/lnurlp/${name}`;
+  } else if (address.toLowerCase().startsWith('lnurl')) {
+    // LNURL bech32 — LNbits peut décoder nativement
+    const decodeRes = await fetch(
+      `${LNBITS_URL}/api/v1/lnurlscan/${address}`,
+      { headers: { 'X-Api-Key': user.lnbitsVaultKey } },
+    );
+    if (!decodeRes.ok) {
+      return c.json({ error: 'LNURL invalide ou indécodable' }, 400);
+    }
+    const decoded = (await decodeRes.json()) as { callback?: string };
+    lnurlEndpoint = decoded.callback ?? '';
+  } else {
+    return c.json({ error: "Format d'adresse non reconnu (attendu: user@domain ou lnurl1...)" }, 400);
+  }
+
+  if (!lnurlEndpoint) {
+    return c.json({ error: 'Impossible de résoudre le endpoint LNURL' }, 400);
+  }
+
+  // ── Étape 2 : récupérer les métadonnées LNURL-pay ─────────────────────────
+  const metaRes = await fetch(lnurlEndpoint);
+  if (!metaRes.ok) {
+    return c.json({ error: 'Endpoint LNURL inaccessible' }, 502);
+  }
+
+  const meta = (await metaRes.json()) as {
+    tag?: string;
+    callback: string;
+    minSendable: number; // millisats
+    maxSendable: number; // millisats
+    metadata: string;
+    commentAllowed?: number;
+  };
+
+  if (meta.tag !== 'payRequest') {
+    return c.json({ error: "Ce LNURL n'est pas un endpoint de paiement" }, 400);
+  }
+
+  const amountMsats = amountSats * 1000;
+  if (amountMsats < meta.minSendable || amountMsats > meta.maxSendable) {
+    return c.json({
+      error: `Montant hors limites : min ${Math.ceil(meta.minSendable / 1000)} sats, max ${Math.floor(meta.maxSendable / 1000)} sats`,
+    }, 400);
+  }
+
+  // ── Étape 3 : obtenir l'invoice ────────────────────────────────────────────
+  const callbackUrl = new URL(meta.callback);
+  callbackUrl.searchParams.set('amount', String(amountMsats));
+  if (comment && meta.commentAllowed && comment.length <= meta.commentAllowed) {
+    callbackUrl.searchParams.set('comment', comment);
+  }
+
+  const invoiceRes = await fetch(callbackUrl.toString());
+  if (!invoiceRes.ok) {
+    return c.json({ error: "Impossible d'obtenir l'invoice LNURL" }, 502);
+  }
+
+  const invoiceData = (await invoiceRes.json()) as {
+    pr: string; // bolt11
+    routes?: unknown[];
+  };
+
+  if (!invoiceData.pr) {
+    return c.json({ error: "L'invoice LNURL est vide" }, 502);
+  }
+
+  // ── Étape 4 : payer l'invoice via LNbits ──────────────────────────────────
+  const payRes = await fetch(`${LNBITS_URL}/api/v1/payments`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Api-Key': user.lnbitsVaultKey,
+    },
+    body: JSON.stringify({ out: true, bolt11: invoiceData.pr }),
+  });
+
+  if (!payRes.ok) {
+    const err = (await payRes.json()) as { detail?: string };
+    return c.json({ error: err.detail ?? 'Paiement LNURL échoué' }, 502);
+  }
+
+  const payData = (await payRes.json()) as { payment_hash: string };
+
+  // Enregistrer dans Neon
+  await db.insert(transactions).values({
+    userId: user.id,
+    type: TransactionType.SEND,
+    amountSats,
+    memo: `LNURL → ${address}`,
+    bolt11: invoiceData.pr,
+    status: TransactionStatus.COMPLETED,
+  });
+
+  return c.json({ paymentHash: payData.payment_hash, address, amountSats });
 });
 
 export default app;

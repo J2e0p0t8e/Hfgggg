@@ -1,177 +1,196 @@
 # ₿ MaTrust
 
-![React Native](https://img.shields.io/badge/React_Native-0.76-61DAFB?style=flat-square&logo=react)
-![Expo](https://img.shields.io/badge/Expo-SDK_52-000020?style=flat-square&logo=expo)
+![React Native](https://img.shields.io/badge/React_Native-0.81-61DAFB?style=flat-square&logo=react)
+![Expo](https://img.shields.io/badge/Expo-SDK_54-000020?style=flat-square&logo=expo)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.x-3178C6?style=flat-square&logo=typescript)
 ![Lightning Network](https://img.shields.io/badge/Lightning_Network-enabled-F7931A?style=flat-square)
-![Supabase](https://img.shields.io/badge/Supabase-Edge_Functions-3ECF8E?style=flat-square&logo=supabase)
+![Backend](https://img.shields.io/badge/Backend-Hono_%2B_Neon-3ECF8E?style=flat-square)
 ![License](https://img.shields.io/badge/License-MIT-green?style=flat-square)
-![Infra Cost](https://img.shields.io/badge/Infra_Cost-0%E2%82%AC-brightgreen?style=flat-square)
 
-> **Wallet Bitcoin / Lightning Network conçu pour l'Afrique de l'Ouest.** Épargne programmée, transferts instantanés, réception hors-ligne — tout ça dans votre poche, sans banque.
+> MaTrust est un wallet Bitcoin / Lightning pensé pour l’Afrique francophone. L’app réunit un wallet Lightning, l’épargne programmée, les paiements Mobile Money via K-Pay et la réception hors-ligne via Cashu.
 
-<!-- screenshot -->
+## Ce que fait le projet
 
----
+L’application permet déjà de naviguer dans un flux complet orienté produit:
 
-## ✨ Fonctionnalités clés
+- se connecter avec Clerk;
+- consulter le dashboard wallet;
+- envoyer des sats en bolt11 ou LNURL;
+- générer une invoice de réception;
+- piloter des objectifs d’épargne;
+- acheter des sats via un checkout K-Pay;
+- gérer Cashu pour des flux hors-ligne.
 
-- ⚡ **Wallet Lightning principal** — Envoyer et recevoir des sats instantanément via bolt11 / LNURL
-- 🏦 **Épargne programmée** — Chaque objectif d'épargne est un wallet LNbits isolé, verrouillé dans le temps
-- 📵 **Réception hors-ligne** — Générez des vouchers Cashu (eCash) pour recevoir des paiements sans connexion
-- 🔐 **Sécurité renforcée** — Clés API chiffrées AES-256 via Supabase Vault, zéro clé côté client
-- 🌍 **Pensé pour l'Afrique de l'Ouest** — UX simple, faible consommation de données, support Flash Sandbox
+Le projet est structuré pour un usage mobile en premier, avec un backend Hono séparé pour la persistance, les webhooks et les appels LNbits.
 
----
+## Architecture actuelle
 
-## 🏗️ Architecture
+```mermaid
+flowchart TB
+  Mobile[App Expo / React Native]
+  Backend[Backend Hono + Drizzle + Neon]
+  Clerk[Clerk Auth]
+  Lnbits[LNbits]
+  Kpay[K-Pay]
+  Cashu[Cashu Mint]
 
-```
-┌─────────────────────────────────────────────────────┐
-│                   React Native App                  │
-│              (Expo SDK 52 + TypeScript)              │
-│                                                     │
-│  ┌──────────┐  ┌──────────┐  ┌──────────────────┐  │
-│  │  Wallet  │  │ Épargne  │  │  Cashu (eCash)   │  │
-│  │Lightning │  │Programmée│  │  Hors-ligne      │  │
-│  └────┬─────┘  └────┬─────┘  └────────┬─────────┘  │
-└───────┼─────────────┼─────────────────┼─────────────┘
-        │             │                 │
-        ▼             ▼                 ▼
-┌─────────────────────────────────────────────────────┐
-│              Supabase Edge Functions                │
-│         (Auth · PostgreSQL · Realtime · Vault)      │
-└──────────────┬──────────────────────────────────────┘
-               │
-       ┌───────┴────────┐
-       ▼                ▼
-┌─────────────┐  ┌─────────────┐
-│   LNbits    │  │    Flash    │
-│ legend.lnbits│  │  Sandbox   │
-│    .com     │  │    API     │
-└─────────────┘  └─────────────┘
+  Mobile --> Clerk
+  Mobile --> Backend
+  Backend --> Neon[(Neon PostgreSQL)]
+  Backend --> Lnbits
+  Backend --> Kpay
+  Mobile --> Cashu
 ```
 
----
+## Stack
 
-## 🛠️ Stack technique
+Le repo utilise actuellement React Native 0.81, Expo SDK 54, Expo Router, Clerk Expo, Zustand, TanStack Query, Hono, Drizzle, Neon et LNbits.
 
-| Catégorie            | Technologie                         | Rôle                                      |
-|----------------------|--------------------------------------|-------------------------------------------|
-| **Framework**        | React Native + Expo SDK 52           | Application mobile cross-platform         |
-| **Langage**          | TypeScript 5.x                       | Typage statique                           |
-| **Navigation**       | Expo Router v4                       | File-based routing                        |
-| **UI**               | NativeWind v4 + React Native Paper v5| Styles Tailwind + composants Material     |
-| **État global**      | Zustand                              | State management léger                    |
-| **Requêtes**         | TanStack Query v5                    | Cache & synchronisation serveur           |
-| **Backend**          | Supabase (Edge Functions + Auth)     | API serverless, authentification          |
-| **Base de données**  | Supabase PostgreSQL                  | Stockage utilisateurs, objectifs          |
-| **Temps réel**       | Supabase Realtime                    | Notifications de paiement live            |
-| **Secrets**          | Supabase Vault (AES-256)             | Chiffrement des clés API LNbits           |
-| **Lightning**        | LNbits (legend.lnbits.com)           | Wallets Lightning isolés par objectif     |
-| **Sandbox**          | Flash Sandbox                        | Tests de paiements Lightning              |
-| **eCash**            | Cashu                                | Vouchers pour réception hors-ligne        |
+## Où on en est
 
----
+Le projet a dépassé la phase d’initialisation: la base technique est en place, la navigation mobile est organisée, les écrans principaux existent, les routes backend sont en place, et les flux K-Pay / Cashu / LNbits sont déjà raccordés ou préparés.
 
-## 📋 Prérequis
+Ce qui a été clarifié récemment:
 
-- Node.js ≥ 20
-- npm ≥ 10
-- Expo CLI (`npm install -g expo-cli`)
-- Un compte [Supabase](https://supabase.com) (gratuit)
-- Un compte [LNbits](https://legend.lnbits.com) (gratuit)
-- Expo Go sur votre téléphone **ou** un émulateur Android/iOS
+- le wallet Lightning repose sur LNbits (un wallet par utilisateur, géré via le backend);
+- le flux K-Pay côté serveur doit rester transparent sur ce qu’il sait réellement faire;
+- les variables d’environnement ont été réalignées sur le stack réel du repo.
 
----
+## Ce qui est déjà en place
 
-## 🚀 Installation
+- Auth mobile avec Clerk.
+- Layout Expo Router dans `src/app`.
+- Dashboard wallet, transferts, épargne et Cashu.
+- Backend Hono avec routes users, wallet, savings, payments, kpay et webhooks.
+- Intégration K-Pay pour le checkout dépôt XOF vers sats.
 
-```bash
-# 1. Cloner le dépôt
-git clone https://github.com/votre-org/matrust.git
-cd matrust
+## Ce qu’il reste à faire
 
-# 2. Installer les dépendances
-npm install
+Les points encore ouverts sont les suivants:
 
-# 3. Configurer les variables d'environnement
-cp .env.example .env
-# → Éditer .env avec vos clés (voir section ci-dessous)
+1. Déployer le backend sur Vercel et remplacer l’URL locale dans les envs.
+2. Alimenter le wallet trésor LNbits et configurer `LNBITS_TREASURY_KEY` sur Vercel.
+3. Faire les tests end-to-end sur les flux les plus sensibles: login, checkout K-Pay, envoi Lightning, Cashu et épargne.
 
-# 4. Lancer l'application
-npx expo start
-```
+## Variables d’environnement
 
-Scannez le QR code avec **Expo Go** (Android/iOS) ou appuyez sur `a` pour l'émulateur Android, `i` pour iOS.
+Créer un fichier `.env` à la racine du projet à partir de `.env.example`.
 
----
-
-## 🔑 Variables d'environnement
-
-Créez un fichier `.env` à la racine du projet :
+Variables mobile principales:
 
 ```env
-# Supabase
-EXPO_PUBLIC_SUPABASE_URL=https://xxxxxxxxxxxx.supabase.co
-EXPO_PUBLIC_SUPABASE_ANON_KEY=eyJhbGci...
-
-# LNbits
-EXPO_PUBLIC_LNBITS_URL=https://legend.lnbits.com
-
-# Flash Sandbox
-EXPO_PUBLIC_FLASH_API_URL=https://api.flashapp.me/sandbox
-EXPO_PUBLIC_FLASH_API_KEY=votre_cle_flash
-
-# Cashu Mint (optionnel, par défaut : mint public)
+EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY=pk_test_...
+EXPO_PUBLIC_API_URL=https://matrust.vercel.app
+EXPO_PUBLIC_LNBITS_URL=https://culturedlollies2.lnbits.com
 EXPO_PUBLIC_CASHU_MINT_URL=https://mint.minibits.cash/Bitcoin
 ```
 
-> ⚠️ Ne commitez jamais ce fichier. Les clés secrètes LNbits (admin key, invoice key) sont stockées **uniquement** dans Supabase Vault, jamais dans le client.
+Variables serveur principales:
 
----
-
-## 📁 Structure du projet
-
-```
-matrust/
-├── app/                        # Expo Router — routes de l'app
-│   ├── (auth)/
-│   │   ├── login.tsx           # Connexion (Magic Link Supabase)
-│   │   └── register.tsx        # Inscription
-│   ├── (tabs)/
-│   │   ├── index.tsx           # Dashboard principal (solde Lightning)
-│   │   ├── send.tsx            # Envoyer des sats (bolt11 / LNURL)
-│   │   ├── receive.tsx         # Recevoir (QR code + voucher Cashu)
-│   │   ├── savings.tsx         # Liste des objectifs d'épargne
-│   │   └── settings.tsx        # Paramètres utilisateur
-│   ├── savings/
-│   │   ├── new.tsx             # Créer un objectif d'épargne
-│   │   └── [id].tsx            # Détail d'un objectif
-│   └── _layout.tsx             # Layout racine
-├── components/                 # Composants réutilisables
-├── hooks/                      # Hooks personnalisés
-├── stores/                     # Zustand stores
-├── services/                   # Appels Supabase / LNbits / Cashu
-├── supabase/
-│   └── functions/              # Edge Functions Supabase (Deno)
-├── assets/                     # Images, fonts
-├── .env.example
-└── app.json
+```env
+DATABASE_URL=postgresql://...
+CLERK_SECRET_KEY=sk_test_...
+LNBITS_URL=https://culturedlollies2.lnbits.com
+LNBITS_ADMIN_KEY=...
+LNBITS_TREASURY_KEY=...
+KPAY_WEBHOOK_SECRET=...
+IZICHANGE_API_KEY=...
 ```
 
----
+## Démarrage local
 
-## 👥 Équipe & Hackathon
+```bash
+npm install
+cp .env.example .env
+npx expo start
+```
 
-Projet développé pour le **Bitcoin Hackathon 2026** 🏆
+Le dossier `server/` peut être lancé et déployé séparément pour l’API Hono.
 
-| Rôle              | Contributeur        |
-|-------------------|---------------------|
-| Lead Dev          | AHIFFON Jephte      |
+## Déploiement du backend sur Vercel
 
----
+### Prérequis
 
-## 📄 License
+- Compte Vercel (gratuit sur vercel.com)
+- Compte Neon (base de données PostgreSQL)
+- Compte Clerk (authentification)
+- Instance LNbits configurée
 
-MIT © 2026 MaTrust — Distribué librement, construisez dessus.
+### Étape 1 : Configurer les services externes
+
+1. **Neon** : Créer un projet sur neon.tech et copier la connection string
+2. **Clerk** : Créer une application et récupérer la Secret key
+3. **LNbits** : Créer un wallet sur legend.lnbits.com et récupérer l'Admin key
+
+### Étape 2 : Déployer le backend
+
+```bash
+# Installer Vercel CLI
+npm install -g vercel
+
+# Se connecter
+vercel login
+
+# Déployer depuis le dossier server
+cd server
+vercel
+```
+
+Suivez les instructions pour créer ou sélectionner un projet Vercel.
+
+### Étape 3 : Configurer les variables d'environnement Vercel
+
+Allez sur le dashboard Vercel → votre projet → Settings → Environment Variables et ajoutez :
+
+```env
+DATABASE_URL=postgresql://user:password@ep-xxx.region.aws.neon.tech/matrust?sslmode=require
+CLERK_SECRET_KEY=sk_test_...
+LNBITS_URL=https://culturedlollies2.lnbits.com
+LNBITS_ADMIN_KEY=...
+KPAY_WEBHOOK_SECRET=...
+KPAY_CHECKOUT_BASE_URL=https://monsite.com/checkout
+IZICHANGE_URL=https://api.izichangepay.com
+IZICHANGE_API_KEY=...
+```
+
+### Étape 4 : Redéployer avec les env vars
+
+```bash
+vercel --prod
+```
+
+### Étape 5 : Mettre à jour l'URL de production dans le mobile
+
+Copiez l'URL Vercel et mettez-la dans `.env` à la racine :
+
+```env
+EXPO_PUBLIC_API_URL=https://matrust.vercel.app
+```
+
+### Étape 6 : Initialiser la base de données
+
+```bash
+cd server
+npm install
+npm run db:push
+```
+
+Cela poussera le schéma Drizzle vers Neon.
+
+## Structure utile
+
+```text
+src/app/          routes Expo Router de l’app mobile
+src/lib/          helpers API et SDK
+src/store/        états globaux Zustand
+server/routes/    routes backend Hono
+db/               schéma Drizzle
+```
+
+## Résumé de l’état du projet
+
+MaTrust est déjà un vrai squelette produit, pas un prototype vide: l’app mobile, l’API backend et les intégrations de paiement existent. Le travail restant concerne surtout la robustesse de production, le déploiement backend, et les tests de bout en bout.
+
+## License
+
+MIT © 2026 MaTrust
