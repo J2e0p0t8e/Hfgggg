@@ -4,20 +4,23 @@ import { eq } from 'drizzle-orm';
 import { db } from '../db/index';
 import { users } from '../db/schema';
 import { requireAuth } from '../middleware/auth';
-
-const LNBITS_URL      = process.env.LNBITS_URL       ?? 'https://legend.lnbits.com';
-const LNBITS_ADMIN_KEY = process.env.LNBITS_ADMIN_KEY ?? '';
+import { LNBITS_URL, LNBITS_ADMIN_KEY } from '../lib/config';
 
 const app = new Hono();
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Crée un wallet LNbits et retourne { walletId, adminKey, lnurlAddress }
-// Utilise POST /api/v1/wallets (standard LNbits, pas User Manager)
+// Utilise POST /api/v1/wallets (standard LNbits)
 // ─────────────────────────────────────────────────────────────────────────────
 async function createLnbitsWallet(label: string): Promise<{
-  walletId:    string;
-  adminKey:    string;
+  walletId:     string;
+  adminKey:     string;
   lnurlAddress: string;
 }> {
+  if (!LNBITS_ADMIN_KEY) {
+    throw new Error('LNBITS_ADMIN_KEY non configurée sur le serveur — impossible de créer un wallet.');
+  }
+
   const res = await fetch(`${LNBITS_URL}/api/v1/wallets`, {
     method: 'POST',
     headers: {
@@ -41,22 +44,25 @@ async function createLnbitsWallet(label: string): Promise<{
 
   return {
     walletId:     data.id,
-    adminKey:     data.adminkey,          // adminkey → peut payer des invoices
+    adminKey:     data.adminkey,
     lnurlAddress: data.lnurlp ?? '',
   };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
 // POST /api/users
-// Crée un user dans Neon après signup Clerk.
-// Body: { clerkId, email, name, phone }
+// Crée ou retrouve un user dans Neon après signup Clerk.
+// SECURISÉ : clerkId lu depuis le JWT, pas depuis le body.
 // ─────────────────────────────────────────────────────────────────────────────
-app.post('/', async (c) => {
-  const { clerkId, email, name, phone } = await c.req.json<{
-    clerkId: string;
-    email:   string;
-    name:    string;
-    phone:   string;
+app.post('/', requireAuth, async (c) => {
+  const auth   = getAuth(c);
+  const clerkId = auth!.userId!;
+
+  // email/name/phone viennent toujours du body (Clerk ne les passe pas dans le JWT)
+  const { email, name, phone } = await c.req.json<{
+    email: string;
+    name:  string;
+    phone: string;
   }>();
 
   if (!clerkId || !email) {
@@ -72,7 +78,7 @@ app.post('/', async (c) => {
 
   if (existing.length > 0) {
     // Si le wallet manque, le créer maintenant
-    if (!existing[0].lnbitsVaultKey && LNBITS_ADMIN_KEY) {
+    if (!existing[0].lnbitsVaultKey) {
       try {
         const { walletId, adminKey, lnurlAddress } = await createLnbitsWallet(
           `${name || email} — MaTrust`,
@@ -83,27 +89,27 @@ app.post('/', async (c) => {
           .where(eq(users.id, clerkId))
           .returning();
         return c.json(updated, 200);
-      } catch {
-        // On renvoie quand même l'user existant
+      } catch (err) {
+        // Log l'erreur mais renvoie quand même l'user existant
+        console.error('[provision on existing]', err instanceof Error ? err.message : err);
       }
     }
     return c.json(existing[0], 200);
   }
 
-  // Créer le wallet LNbits
+  // Nouvel utilisateur — créer le wallet LNbits
   let lnbitsWalletId  = '';
   let lnbitsVaultKey  = '';
   let lnurlAddress    = '';
 
-  if (LNBITS_ADMIN_KEY) {
-    try {
-      const w = await createLnbitsWallet(`${name || email} — MaTrust`);
-      lnbitsWalletId = w.walletId;
-      lnbitsVaultKey = w.adminKey;
-      lnurlAddress   = w.lnurlAddress;
-    } catch {
-      // Wallet créé plus tard via /provision
-    }
+  try {
+    const w = await createLnbitsWallet(`${name || email} — MaTrust`);
+    lnbitsWalletId = w.walletId;
+    lnbitsVaultKey = w.adminKey;
+    lnurlAddress   = w.lnurlAddress;
+  } catch (err) {
+    // Le wallet sera créé via /provision au premier accès
+    console.warn('[wallet creation skipped]', err instanceof Error ? err.message : err);
   }
 
   const [newUser] = await db
@@ -125,22 +131,21 @@ app.post('/', async (c) => {
 // ─────────────────────────────────────────────────────────────────────────────
 // POST /api/users/provision
 // (Re)crée le wallet LNbits d'un user existant qui n'en a pas encore.
-// Appeler depuis l'app quand GET /api/wallet/balance retourne 404.
 // ─────────────────────────────────────────────────────────────────────────────
 app.post('/provision', requireAuth, async (c) => {
   const auth   = getAuth(c);
   const userId = auth!.userId!;
 
   const [user] = await db.select().from(users).where(eq(users.id, userId)).limit(1);
-  if (!user) return c.json({ error: 'Utilisateur introuvable' }, 404);
+
+  // L'user n'existe pas encore en base — le créer avec données minimales
+  if (!user) {
+    return c.json({ error: 'Utilisateur introuvable — appelez d\'abord POST /api/users' }, 404);
+  }
 
   // Déjà configuré
   if (user.lnbitsVaultKey) {
     return c.json({ ok: true, alreadyProvisioned: true });
-  }
-
-  if (!LNBITS_ADMIN_KEY) {
-    return c.json({ error: 'LNBITS_ADMIN_KEY non configurée sur le serveur' }, 500);
   }
 
   let wallet: { walletId: string; adminKey: string; lnurlAddress: string };

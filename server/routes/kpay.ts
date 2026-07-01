@@ -9,12 +9,9 @@ import { requireAuth } from '../middleware/auth';
 import { TransactionStatus, TransactionType } from '../types/index';
 import { getSatToXofRate } from '../lib/exchange';
 import { getTreasuryKey, internalTransfer } from '../lib/lnbits';
+import { KPAY_API_KEY, KPAY_SECRET_KEY, KPAY_WEBHOOK_SECRET, API_BASE_URL } from '../lib/config';
 
-const KPAY_BASE_URL       = 'https://admin.kpay.site';
-const KPAY_API_KEY        = process.env.KPAY_API_KEY ?? '';
-const KPAY_SECRET_KEY     = process.env.KPAY_SECRET_KEY ?? '';
-const KPAY_WEBHOOK_SECRET = process.env.KPAY_WEBHOOK_SECRET ?? '';
-const API_BASE_URL        = process.env.API_BASE_URL ?? 'https://matrust.vercel.app';
+const KPAY_BASE_URL = 'https://admin.kpay.site';
 
 /** Lien de paiement K-Pay statique — fallback quand les clés API ne sont pas configurées. */
 const KPAY_STATIC_LINK = 'https://kpay.site/pay/link/sat-payment-8428c8';

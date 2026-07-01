@@ -23,12 +23,17 @@ export enum SavingsStatus {
 // ─── Core models ──────────────────────────────────────────────────────────────
 
 export interface User {
-  id: string;
-  email: string;
-  name: string;
-  phone: string;
-  lnbits_wallet_id: string;
-  lnurl_address: string;
+  id:               string;
+  email:            string;
+  name:             string;
+  phone:            string;
+  // Drizzle retourne camelCase — on garde les deux pour compatibilité
+  lnbitsWalletId?:  string;
+  lnbitsVaultKey?:  string;
+  lnurlAddress?:    string;
+  // Anciens noms snake_case (rétrocompatibilité)
+  lnbits_wallet_id?: string;
+  lnurl_address?:    string;
 }
 
 export interface Session {

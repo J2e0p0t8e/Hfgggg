@@ -68,9 +68,9 @@ export default function SettingsScreen() {
             <Text style={[textStyle('caption', colors.inkSoft)]} numberOfLines={1}>
               {user?.email ?? ''}
             </Text>
-            {user?.lnurl_address ? (
+            {(user?.lnurlAddress ?? user?.lnurl_address) ? (
               <Text style={[textStyle('micro', colors.brand[500])]} numberOfLines={1}>
-                {user.lnurl_address}
+                {user.lnurlAddress ?? user.lnurl_address}
               </Text>
             ) : null}
           </View>

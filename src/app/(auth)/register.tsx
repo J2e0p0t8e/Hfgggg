@@ -51,14 +51,24 @@ export default function RegisterScreen() {
     try {
       const result = await signUp.attemptEmailAddressVerification({ code: otp.trim() });
       if (result.status === 'complete') {
-        setStep(2);
+        setStep(2); // afficher l'étape "Wallet en cours..."
+
+        // 1. Activer la session Clerk → donne un token à l'intercepteur axios
         await setActive({ session: result.createdSessionId });
-        const clerkId = result.createdUserId;
-        if (clerkId) {
-          try {
-            await api.post('/api/users', { clerkId, email: email.trim().toLowerCase(), name: name.trim(), phone: phone.trim() });
-          } catch { /* retry au prochain fetchAppUser */ }
+
+        // 2. Créer le profil Neon + wallet LNbits (le token JWT est maintenant disponible)
+        try {
+          await api.post('/api/users', {
+            email: email.trim().toLowerCase(),
+            name:  name.trim(),
+            phone: phone.trim(),
+          });
+        } catch (err: any) {
+          // Si /api/users échoue, useAuth.ts appellera /provision au prochain chargement
+          console.warn('[register] /api/users failed:', err?.response?.data?.error ?? err?.message);
         }
+
+        // 3. Naviguer vers le dashboard
         router.replace('/(tabs)/dashboard');
       }
     } catch (err: unknown) {

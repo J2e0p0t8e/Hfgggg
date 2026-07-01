@@ -41,8 +41,22 @@ export const useWalletStore = create<WalletState>((set, get) => ({
         balanceSats: data.balanceSats,
         balanceXof: Math.round(data.balanceSats * rate),
       });
-    } catch {
-      // solde inchangé si erreur réseau
+    } catch (e: any) {
+      // Wallet non encore créé → le provisionner silencieusement
+      if (e?.response?.status === 404) {
+        try {
+          await api.post('/api/users/provision');
+          // Réessayer une fois après provision
+          const { data } = await api.get<{ balanceSats: number }>('/api/wallet/balance');
+          const rate = get().rate;
+          set({
+            balanceSats: data.balanceSats,
+            balanceXof: Math.round(data.balanceSats * rate),
+          });
+        } catch {
+          // toujours inchangé
+        }
+      }
     } finally {
       set({ isLoading: false });
     }

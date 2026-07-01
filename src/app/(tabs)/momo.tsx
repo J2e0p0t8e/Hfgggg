@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import {
   View, Text, TouchableOpacity, ScrollView,
   Alert, StyleSheet, Platform, Linking,
@@ -10,12 +10,28 @@ import { Input } from '@/components/Input';
 import { Button } from '@/components/Button';
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { colors, spacing, textStyle, radius, elevation } from '@/constants/theme';
-import { IconMobile, IconArrowDownLeft, IconArrowUpRight, IconBolt } from '@/components/Icons';
+import { IconMobile, IconArrowDownLeft, IconArrowUpRight, IconBolt, IconSend } from '@/components/Icons';
 
-type Mode = 'deposit' | 'withdraw';
+/** Lien de paiement K-Pay statique — toujours disponible (fallback & démo). */
+const KPAY_STATIC_LINK = 'https://kpay.site/pay/link/sat-payment-8428c8';
+
+const MIN_WITHDRAW_SATS = 1_000;
+
+type Mode     = 'deposit' | 'withdraw';
 type Provider = 'wave' | 'orange' | 'mtn' | 'moov';
 
+// Résultat d'un retrait réussi
+type WithdrawResult = {
+  orderId:    string;
+  amountXof:  number;
+  amountSats: number;
+  feeSats:    number;
+  phone:      string;
+  provider:   string;
+};
+
 const QUICK_XOF_AMOUNTS = [1000, 2500, 5000, 10000] as const;
+const QUICK_SAT_AMOUNTS = [1_000, 5_000, 10_000, 50_000] as const;
 
 const PROVIDERS: { id: Provider; name: string; color: string }[] = [
   { id: 'wave',   name: 'Wave',         color: '#1E90FF' },
@@ -27,57 +43,114 @@ const PROVIDERS: { id: Provider; name: string; color: string }[] = [
 const SafeWrapper = Platform.OS === 'web' ? View : SafeAreaView;
 
 export default function MoMoScreen() {
-  const [mode, setMode]                 = useState<Mode>('deposit');
-  const [provider, setProvider]         = useState<Provider>('wave');
-  const [phone, setPhone]               = useState('');
-  const [amountSats, setAmountSats]     = useState('');
-  const [kpayAmountXof, setKpayAmountXof] = useState('');
-  const [isLoading, setIsLoading]       = useState(false);
-  const { rate, fetchBalance } = useWalletStore();
+  const [mode, setMode]                     = useState<Mode>('deposit');
+  const [provider, setProvider]             = useState<Provider>('wave');
+  const [phone, setPhone]                   = useState('');
+  const [amountSats, setAmountSats]         = useState('');
+  const [kpayAmountXof, setKpayAmountXof]   = useState('');
+  const [isLoading, setIsLoading]           = useState(false);
+  const [lastWithdraw, setLastWithdraw]     = useState<WithdrawResult | null>(null);
 
+  const { rate, balanceSats, fetchBalance, fetchRate } = useWalletStore();
+
+  useEffect(() => {
+    fetchRate();
+    fetchBalance();
+  }, []);
+
+  // ── Dépôt K-Pay ────────────────────────────────────────────────────────────
   async function handleKPayCheckout() {
     const amountXof = parseInt(kpayAmountXof, 10);
-    if (!kpayAmountXof || isNaN(amountXof) || amountXof <= 0) { Alert.alert('Montant invalide', 'Entrez un montant en FCFA.'); return; }
+    if (!kpayAmountXof || isNaN(amountXof) || amountXof <= 0) {
+      Alert.alert('Montant invalide', 'Entrez un montant en FCFA.');
+      return;
+    }
     setIsLoading(true);
     try {
-      const { data } = await api.get<{ checkoutUrl: string; error?: string }>('/api/kpay/checkout', { params: { amountXof } });
-      if (data.error) { Alert.alert('K-PAY non configuré', data.error); return; }
-      const canOpen = await Linking.canOpenURL(data.checkoutUrl);
-      if (!canOpen) { Alert.alert('Erreur', "Impossible d'ouvrir le lien de paiement."); return; }
+      const { data } = await api.get<{ checkoutUrl: string; static?: boolean; error?: string }>(
+        '/api/kpay/checkout', { params: { amountXof } },
+      );
+      if (data.error) {
+        await Linking.openURL(KPAY_STATIC_LINK);
+        return;
+      }
       await Linking.openURL(data.checkoutUrl);
-    } catch (e: any) {
-      Alert.alert('K-PAY', e?.response?.data?.error ?? e?.message ?? 'Erreur K-PAY.');
-    } finally { setIsLoading(false); }
+    } catch {
+      try { await Linking.openURL(KPAY_STATIC_LINK); } catch { /* ignore */ }
+    } finally {
+      setIsLoading(false);
+    }
   }
 
+  async function handleStaticKPay() {
+    await Linking.openURL(KPAY_STATIC_LINK);
+  }
+
+  // ── Retrait IziChangePay ───────────────────────────────────────────────────
   async function handleWithdraw() {
     const sats = parseInt(amountSats, 10);
-    if (!phone.trim()) { Alert.alert('Téléphone manquant', 'Entrez votre numéro de téléphone.'); return; }
-    if (!amountSats || isNaN(sats) || sats < 1000) { Alert.alert('Montant invalide', 'Minimum 1 000 sats.'); return; }
+    if (!phone.trim()) {
+      Alert.alert('Numéro manquant', 'Entrez votre numéro de téléphone.');
+      return;
+    }
+    if (!amountSats || isNaN(sats) || sats < MIN_WITHDRAW_SATS) {
+      Alert.alert('Montant invalide', `Minimum ${MIN_WITHDRAW_SATS.toLocaleString('fr-FR')} sats.`);
+      return;
+    }
+    if (sats > balanceSats) {
+      Alert.alert(
+        'Solde insuffisant',
+        `Vous avez ${balanceSats.toLocaleString('fr-FR')} sats disponibles.`,
+      );
+      return;
+    }
+
     const estimatedXof = Math.round(sats * rate);
+    const pName = PROVIDERS.find((p) => p.id === provider)?.name ?? provider;
+
     Alert.alert(
       'Confirmer le retrait',
-      `${sats.toLocaleString('fr-FR')} sats\n≈ ${estimatedXof.toLocaleString('fr-FR')} XOF\n→ ${phone.trim()} (${provider.toUpperCase()})`,
+      [
+        `${sats.toLocaleString('fr-FR')} sats`,
+        `≈ ${estimatedXof.toLocaleString('fr-FR')} FCFA`,
+        `Vers : ${phone.trim()}`,
+        `Via : ${pName}`,
+      ].join('\n'),
       [
         { text: 'Annuler', style: 'cancel' },
         {
-          text: 'Confirmer', onPress: async () => {
+          text: 'Confirmer',
+          onPress: async () => {
             setIsLoading(true);
+            setLastWithdraw(null);
             try {
-              const { data } = await api.post<{ orderId: string; amountXof: number; feeSats: number }>('/api/payments/withdraw', { amountSats: sats, phone: phone.trim(), provider });
-              Alert.alert(
-                'Retrait initié',
-                `${data.amountXof?.toLocaleString('fr-FR')} XOF en route vers ${phone.trim()}\nFrais : ${data.feeSats ?? 0} sats\nRéf: ${data.orderId}`,
-                [{ text: 'OK', onPress: () => { setAmountSats(''); fetchBalance(); } }],
+              const { data } = await api.post<WithdrawResult & { error?: string }>(
+                '/api/payments/withdraw',
+                { amountSats: sats, phone: phone.trim(), provider },
               );
+              setLastWithdraw(data);
+              setAmountSats('');
+              setPhone('');
+              fetchBalance();
             } catch (e: any) {
-              Alert.alert('Erreur', e?.response?.data?.error ?? 'Erreur lors du retrait.');
-            } finally { setIsLoading(false); }
+              const msg = e?.response?.data?.error ?? e?.message ?? 'Erreur lors du retrait.';
+              Alert.alert('Retrait échoué', msg);
+            } finally {
+              setIsLoading(false);
+            }
           },
         },
       ],
     );
   }
+
+  // ── Dérivés calcul ─────────────────────────────────────────────────────────
+  const satsInput      = parseInt(amountSats, 10);
+  const xofEstimate    = !isNaN(satsInput) && satsInput > 0 ? Math.round(satsInput * rate) : 0;
+  const balancePercent = balanceSats > 0 && !isNaN(satsInput) && satsInput > 0
+    ? Math.min(100, Math.round((satsInput / balanceSats) * 100))
+    : 0;
+  const isOverBalance  = !isNaN(satsInput) && satsInput > balanceSats;
 
   return (
     <View style={styles.root}>
@@ -110,6 +183,8 @@ export default function MoMoScreen() {
       </View>
 
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+
+        {/* ── MODE DÉPÔT ─────────────────────────────────────────────────── */}
         {mode === 'deposit' && (
           <View style={{ gap: spacing.md }}>
             {/* Hero card */}
@@ -129,15 +204,19 @@ export default function MoMoScreen() {
               <View style={styles.summaryCard}>
                 <Text style={[textStyle('caption', colors.brand[300])]}>Montant sélectionné</Text>
                 <Text style={[textStyle('amountSm', '#FFFFFF')]}>
-                  {kpayAmountXof && !isNaN(parseInt(kpayAmountXof, 10)) ? `${parseInt(kpayAmountXof, 10).toLocaleString('fr-FR')} FCFA` : '0 FCFA'}
+                  {kpayAmountXof && !isNaN(parseInt(kpayAmountXof, 10))
+                    ? `${parseInt(kpayAmountXof, 10).toLocaleString('fr-FR')} FCFA`
+                    : '0 FCFA'}
                 </Text>
                 <Text style={[textStyle('captionMd', colors.gold[300])]}>
-                  ≈ {kpayAmountXof && !isNaN(parseInt(kpayAmountXof, 10)) ? Math.floor(parseInt(kpayAmountXof, 10) / rate).toLocaleString('fr-FR') : '0'} sats
+                  ≈ {kpayAmountXof && !isNaN(parseInt(kpayAmountXof, 10))
+                    ? Math.floor(parseInt(kpayAmountXof, 10) / rate).toLocaleString('fr-FR')
+                    : '0'} sats
                 </Text>
               </View>
             </View>
 
-            {/* Amount selection */}
+            {/* Sélection montant */}
             <View style={[styles.card, elevation.card]}>
               <Text style={[textStyle('h4', colors.ink)]}>Montants rapides</Text>
               <View style={styles.quickAmounts}>
@@ -159,7 +238,7 @@ export default function MoMoScreen() {
               </View>
 
               <Input
-                label="Montant personnalisé"
+                label="Montant personnalisé (FCFA)"
                 placeholder="5000"
                 value={kpayAmountXof}
                 onChangeText={setKpayAmountXof}
@@ -170,7 +249,6 @@ export default function MoMoScreen() {
                 accessibilityLabel="Montant K-PAY en FCFA"
               />
 
-              {/* Flow steps */}
               <View style={styles.flowRail}>
                 {['Choisir le montant', 'Payer avec K-PAY', 'Recevoir les sats'].map((step, index) => (
                   <View key={step} style={styles.flowItem}>
@@ -189,31 +267,83 @@ export default function MoMoScreen() {
                 loading={isLoading}
                 variant="primary"
               />
+              <Button
+                label="Lien de paiement fixe"
+                onPress={handleStaticKPay}
+                variant="secondary"
+              />
             </View>
 
             <View style={styles.infoBox}>
               <Text style={[textStyle('caption', colors.brand[700])]}>
-                K-PAY ouvre un checkout sécurisé. Une fois le paiement confirmé, le backend reçoit le webhook et crédite automatiquement les sats dans l'app.
+                K-PAY ouvre un checkout sécurisé. Les sats arrivent automatiquement dans votre wallet une fois le paiement confirmé.{'\n'}
+                <Text style={{ fontFamily: 'Poppins_600SemiBold' }}>Lien fixe : </Text>
+                <Text
+                  style={[textStyle('caption', colors.brand[500]), { textDecorationLine: 'underline' }]}
+                  onPress={handleStaticKPay}
+                >
+                  kpay.site/pay/link/sat-payment-8428c8
+                </Text>
               </Text>
             </View>
           </View>
         )}
 
+        {/* ── MODE RETRAIT ───────────────────────────────────────────────── */}
         {mode === 'withdraw' && (
           <View style={{ gap: spacing.md }}>
-            {/* Provider grid */}
+
+            {/* Solde disponible */}
+            <View style={[styles.balanceBar, elevation.card]}>
+              <View>
+                <Text style={[textStyle('caption', colors.inkSoft)]}>Solde disponible</Text>
+                <Text style={[textStyle('bodyMedium', colors.ink)]}>
+                  {balanceSats.toLocaleString('fr-FR')} sats
+                </Text>
+              </View>
+              <View style={{ alignItems: 'flex-end' }}>
+                <Text style={[textStyle('caption', colors.inkSoft)]}>≈ en FCFA</Text>
+                <Text style={[textStyle('bodyMedium', colors.gold[600])]}>
+                  {Math.round(balanceSats * rate).toLocaleString('fr-FR')} FCFA
+                </Text>
+              </View>
+            </View>
+
+            {/* Résultat du dernier retrait */}
+            {lastWithdraw && (
+              <View style={styles.successBox}>
+                <Text style={[textStyle('bodyMedium', colors.success)]}>Retrait initié</Text>
+                <Text style={[textStyle('caption', colors.inkSoft)]}>
+                  {lastWithdraw.amountXof.toLocaleString('fr-FR')} FCFA en route vers {lastWithdraw.phone}
+                </Text>
+                <Text style={[textStyle('caption', colors.inkSoft)]}>
+                  Frais : {lastWithdraw.feeSats} sats
+                </Text>
+                <Text style={[textStyle('micro', colors.inkMuted)]}>
+                  Réf : {lastWithdraw.orderId}
+                </Text>
+              </View>
+            )}
+
+            {/* Opérateur */}
             <View style={[styles.card, elevation.card]}>
               <Text style={[textStyle('h4', colors.ink)]}>Opérateur</Text>
               <View style={styles.providerGrid}>
                 {PROVIDERS.map((p) => (
                   <TouchableOpacity
                     key={p.id}
-                    style={[styles.providerBtn, provider === p.id && { borderColor: p.color, backgroundColor: `${p.color}18` }]}
+                    style={[
+                      styles.providerBtn,
+                      provider === p.id && { borderColor: p.color, backgroundColor: `${p.color}18` },
+                    ]}
                     onPress={() => setProvider(p.id)}
                     accessibilityLabel={p.name}
                   >
                     <View style={[styles.providerDot, { backgroundColor: p.color }]} />
-                    <Text style={[textStyle('captionMd', colors.ink), { fontFamily: provider === p.id ? 'Poppins_600SemiBold' : 'Poppins_400Regular' }]}>
+                    <Text style={[
+                      textStyle('captionMd', colors.ink),
+                      { fontFamily: provider === p.id ? 'Poppins_600SemiBold' : 'Poppins_400Regular' },
+                    ]}>
                       {p.name}
                     </Text>
                   </TouchableOpacity>
@@ -221,7 +351,7 @@ export default function MoMoScreen() {
               </View>
             </View>
 
-            {/* Withdraw form */}
+            {/* Formulaire retrait */}
             <View style={[styles.card, elevation.card]}>
               <View style={styles.cardHeader}>
                 <View style={styles.cardIconWrap}>
@@ -232,20 +362,86 @@ export default function MoMoScreen() {
                   <Text style={[textStyle('caption', colors.inkSoft)]}>Via IziChangePay</Text>
                 </View>
               </View>
-              <View style={styles.infoBox}>
-                <Text style={[textStyle('caption', colors.brand[700])]}>
-                  Via <Text style={{ fontFamily: 'Poppins_600SemiBold' }}>IziChangePay</Text> — vos sats sont convertis et envoyés en MoMo sur votre téléphone.
-                </Text>
+
+              {/* Montants rapides en sats */}
+              <Text style={[textStyle('captionMd', colors.inkSoft)]}>Montants rapides</Text>
+              <View style={styles.quickAmounts}>
+                {QUICK_SAT_AMOUNTS.map((value) => {
+                  const active  = parseInt(amountSats, 10) === value;
+                  const disabled = value > balanceSats;
+                  return (
+                    <TouchableOpacity
+                      key={value}
+                      style={[
+                        styles.quickAmountBtn,
+                        active && styles.quickAmountBtnActive,
+                        disabled && styles.quickAmountBtnDisabled,
+                      ]}
+                      onPress={() => !disabled && setAmountSats(String(value))}
+                      accessibilityLabel={`${value.toLocaleString('fr-FR')} sats`}
+                      disabled={disabled}
+                    >
+                      <Text style={[textStyle('captionMd', disabled ? colors.inkMuted : active ? '#FFFFFF' : colors.ink)]}>
+                        {value >= 1000 ? `${value / 1000}k` : value} sats
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
               </View>
+
+              {/* Input montant */}
               <Input
                 label="Montant (sats)"
                 placeholder="10 000"
                 value={amountSats}
                 onChangeText={setAmountSats}
                 keyboardType="numeric"
-                hint={amountSats && !isNaN(parseInt(amountSats, 10)) ? `≈ ${Math.round(parseInt(amountSats) * rate).toLocaleString('fr-FR')} XOF` : 'Minimum 1 000 sats'}
+                hint={
+                  isOverBalance
+                    ? `Solde insuffisant (max ${balanceSats.toLocaleString('fr-FR')} sats)`
+                    : xofEstimate > 0
+                      ? `≈ ${xofEstimate.toLocaleString('fr-FR')} FCFA reçus`
+                      : `Min ${MIN_WITHDRAW_SATS.toLocaleString('fr-FR')} sats · Solde : ${balanceSats.toLocaleString('fr-FR')} sats`
+                }
                 accessibilityLabel="Montant en sats"
               />
+
+              {/* Barre de proportion du solde */}
+              {balancePercent > 0 && !isOverBalance && (
+                <View style={styles.progressWrap}>
+                  <View style={styles.progressTrack}>
+                    <View style={[styles.progressFill, { width: `${balancePercent}%` as any }]} />
+                  </View>
+                  <Text style={[textStyle('micro', colors.inkMuted)]}>
+                    {balancePercent}% de votre solde
+                  </Text>
+                </View>
+              )}
+
+              {/* Récapitulatif */}
+              {xofEstimate > 0 && !isOverBalance && (
+                <View style={styles.recapBox}>
+                  <View style={styles.recapRow}>
+                    <Text style={[textStyle('caption', colors.inkSoft)]}>Vous retirez</Text>
+                    <Text style={[textStyle('captionMd', colors.ink)]}>
+                      {satsInput.toLocaleString('fr-FR')} sats
+                    </Text>
+                  </View>
+                  <View style={styles.recapRow}>
+                    <Text style={[textStyle('caption', colors.inkSoft)]}>Vous recevez</Text>
+                    <Text style={[textStyle('captionMd', colors.success)]}>
+                      ≈ {xofEstimate.toLocaleString('fr-FR')} FCFA
+                    </Text>
+                  </View>
+                  <View style={styles.recapRow}>
+                    <Text style={[textStyle('caption', colors.inkSoft)]}>Via</Text>
+                    <Text style={[textStyle('captionMd', colors.ink)]}>
+                      {PROVIDERS.find((p) => p.id === provider)?.name}
+                    </Text>
+                  </View>
+                </View>
+              )}
+
               <Input
                 label="Numéro de téléphone"
                 placeholder="+225 07 00 00 00"
@@ -254,7 +450,21 @@ export default function MoMoScreen() {
                 keyboardType="phone-pad"
                 accessibilityLabel="Numéro téléphone"
               />
-              <Button label="Retirer en MoMo" onPress={handleWithdraw} loading={isLoading} variant="secondary" />
+
+              <Button
+                label="Retirer en MoMo"
+                leftIcon={<IconSend size={16} color="#FFFFFF" strokeWidth={2} />}
+                onPress={handleWithdraw}
+                loading={isLoading}
+                variant="secondary"
+                disabled={isOverBalance || !amountSats || !phone.trim()}
+              />
+            </View>
+
+            <View style={styles.infoBox}>
+              <Text style={[textStyle('caption', colors.brand[700])]}>
+                Via <Text style={{ fontFamily: 'Poppins_600SemiBold' }}>IziChangePay</Text> — vos sats sont convertis au taux du marché et envoyés en MoMo sur votre numéro. Délai habituel : 1 à 5 minutes.
+              </Text>
             </View>
           </View>
         )}
@@ -286,6 +496,38 @@ const styles = StyleSheet.create({
 
   content: { padding: spacing.base, gap: spacing.md },
 
+  // Balance bar (retrait)
+  balanceBar: {
+    flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
+    backgroundColor: colors.surface, borderRadius: radius.card,
+    padding: spacing.md, borderWidth: 1, borderColor: colors.borderLight,
+  },
+
+  // Success box
+  successBox: {
+    backgroundColor: colors.successBg, borderRadius: radius.card,
+    padding: spacing.md, gap: 4,
+    borderWidth: 1, borderColor: colors.success + '44',
+  },
+
+  // Cards
+  card: {
+    backgroundColor: colors.surface, borderRadius: radius.card,
+    padding: spacing.lg, gap: spacing.md,
+    borderWidth: 1, borderColor: colors.borderLight,
+  },
+  cardHeader: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
+  cardIconWrap: {
+    width: 40, height: 40, borderRadius: radius.button,
+    backgroundColor: colors.brand[100], alignItems: 'center', justifyContent: 'center',
+  },
+
+  infoBox: {
+    backgroundColor: colors.brand[100], borderRadius: radius.button,
+    padding: spacing.md, borderWidth: 1, borderColor: colors.brand[200],
+  },
+
+  // Hero deposit card
   heroCard: {
     borderRadius: radius.lg, padding: spacing.lg,
     backgroundColor: colors.brand[900], gap: spacing.md,
@@ -308,29 +550,16 @@ const styles = StyleSheet.create({
     borderWidth: 1, borderColor: 'rgba(255,255,255,0.12)', gap: 4,
   },
 
-  card: {
-    backgroundColor: colors.surface, borderRadius: radius.card,
-    padding: spacing.lg, gap: spacing.md,
-    borderWidth: 1, borderColor: colors.borderLight,
-  },
-  cardHeader: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
-  cardIconWrap: {
-    width: 40, height: 40, borderRadius: radius.button,
-    backgroundColor: colors.brand[100], alignItems: 'center', justifyContent: 'center',
-  },
-
-  infoBox: {
-    backgroundColor: colors.brand[100], borderRadius: radius.button,
-    padding: spacing.md, borderWidth: 1, borderColor: colors.brand[200],
-  },
-
+  // Quick amounts
   quickAmounts: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   quickAmountBtn: {
     borderRadius: radius.pill, borderWidth: 1.5, borderColor: colors.borderLight,
     backgroundColor: colors.bg, paddingHorizontal: spacing.md, paddingVertical: spacing.sm, minHeight: 40,
   },
-  quickAmountBtnActive: { backgroundColor: colors.brand[700], borderColor: colors.brand[600] },
+  quickAmountBtnActive:   { backgroundColor: colors.brand[700], borderColor: colors.brand[600] },
+  quickAmountBtnDisabled: { opacity: 0.35 },
 
+  // Flow steps
   flowRail: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: spacing.sm },
   flowItem: { flex: 1, alignItems: 'center', gap: spacing.xs },
   flowDot: {
@@ -338,6 +567,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.gold[500], alignItems: 'center', justifyContent: 'center',
   },
 
+  // Providers
   providerGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   providerBtn: {
     flexDirection: 'row', alignItems: 'center', gap: spacing.xs,
@@ -345,4 +575,22 @@ const styles = StyleSheet.create({
     borderRadius: radius.button, paddingHorizontal: spacing.md, paddingVertical: spacing.sm, minHeight: 40,
   },
   providerDot: { width: 10, height: 10, borderRadius: 5 },
+
+  // Progress bar
+  progressWrap: { gap: 4 },
+  progressTrack: {
+    height: 4, backgroundColor: colors.borderLight,
+    borderRadius: 2, overflow: 'hidden',
+  },
+  progressFill: {
+    height: 4, backgroundColor: colors.brand[500],
+    borderRadius: 2,
+  },
+
+  // Recap box
+  recapBox: {
+    backgroundColor: colors.bg, borderRadius: radius.button,
+    padding: spacing.md, borderWidth: 1, borderColor: colors.borderLight, gap: spacing.xs,
+  },
+  recapRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
 });

@@ -16,11 +16,6 @@ import {
   IconCashu, IconBolt, IconSend, IconTrendUp,
 } from '@/components/Icons';
 
-const STUB_TXS = [
-  { id: '1', type: TransactionType.RECEIVE,        amount_sats: 5_000,  memo: 'Paiement reçu',    status: TransactionStatus.COMPLETED, created_at: new Date(Date.now()-3_600_000).toISOString() },
-  { id: '2', type: TransactionType.SEND,           amount_sats: 1_200,  memo: 'Envoi vers Fatou', status: TransactionStatus.COMPLETED, created_at: new Date(Date.now()-86_400_000).toISOString() },
-  { id: '3', type: TransactionType.DEPOSIT_SAVING, amount_sats: 10_000, memo: 'Objectif Voyage',  status: TransactionStatus.COMPLETED, created_at: new Date(Date.now()-172_800_000).toISOString() },
-];
 
 function fmtSats(n: number) { return n.toLocaleString('fr-FR') + ' sats'; }
 function fmtXof(n: number)  { return '≈ ' + n.toLocaleString('fr-FR') + ' FCFA'; }
@@ -106,7 +101,7 @@ function BalanceCard({ balanceSats, balanceXof, lnAddress }: { balanceSats: numb
         </TouchableOpacity>
         <TouchableOpacity
           style={[styles.actionBtn, styles.actionSecondary]}
-          onPress={() => router.push('/(tabs)/transfer')}
+          onPress={() => router.push({ pathname: '/(tabs)/transfer', params: { tab: 'receive' } } as any)}
           accessibilityLabel="Recevoir des sats"
         >
           <IconArrowDownLeft size={15} color='#FFFFFF' strokeWidth={2} />
@@ -149,7 +144,7 @@ function ShortcutBtn({ Icon, label, route, bg, ic }: typeof SHORTCUTS[number]) {
 export default function DashboardScreen() {
   const { balanceSats, balanceXof, transactions, isLoading, fetchBalance, fetchTransactions, fetchRate } = useWalletStore();
   const user = useAuthStore((s) => s.appUser);
-  const displayedTxs = transactions.length > 0 ? transactions.slice(0, 5) : STUB_TXS;
+  const displayedTxs = transactions.slice(0, 5);
 
   useEffect(() => { fetchRate(); fetchBalance(); fetchTransactions(); }, []);
 
@@ -181,7 +176,7 @@ export default function DashboardScreen() {
         <BalanceCard
           balanceSats={balanceSats}
           balanceXof={balanceXof}
-          lnAddress={user?.lnurl_address}
+          lnAddress={user?.lnurlAddress ?? user?.lnurl_address}
         />
 
         {/* Shortcuts */}
@@ -194,33 +189,42 @@ export default function DashboardScreen() {
           <Text style={[textStyle('h3', colors.ink), styles.sectionTitle]}>
             Dernières transactions
           </Text>
-          <View style={[styles.txList, elevation.card]}>
-            {displayedTxs.map((tx, idx) => (
-              <View
-                key={tx.id}
-                style={[styles.txRow, idx < displayedTxs.length - 1 && styles.txBorder]}
-              >
-                <TxIcon type={tx.type} />
-                <View style={{ flex: 1 }}>
-                  <Text style={[textStyle('bodyMedium', colors.ink)]} numberOfLines={1}>
-                    {tx.memo || 'Transaction'}
-                  </Text>
-                  <Text style={[textStyle('caption', colors.inkMuted)]}>
-                    {relDate(tx.created_at)}
-                  </Text>
+          {displayedTxs.length === 0 ? (
+            <View style={[styles.txList, elevation.card, styles.emptyState]}>
+              <IconBolt size={28} color={colors.inkMuted} strokeWidth={1.4} />
+              <Text style={[textStyle('body', colors.inkMuted), { textAlign: 'center' }]}>
+                Aucune transaction pour l'instant.{'\n'}Envoyez ou recevez des sats !
+              </Text>
+            </View>
+          ) : (
+            <View style={[styles.txList, elevation.card]}>
+              {displayedTxs.map((tx, idx) => (
+                <View
+                  key={tx.id}
+                  style={[styles.txRow, idx < displayedTxs.length - 1 && styles.txBorder]}
+                >
+                  <TxIcon type={tx.type} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={[textStyle('bodyMedium', colors.ink)]} numberOfLines={1}>
+                      {tx.memo || 'Transaction'}
+                    </Text>
+                    <Text style={[textStyle('caption', colors.inkMuted)]}>
+                      {relDate(tx.created_at)}
+                    </Text>
+                  </View>
+                  <View style={{ alignItems: 'flex-end', gap: 2 }}>
+                    <Text style={[textStyle('bodyMedium', isCredit(tx.type) ? colors.success : colors.error)]}>
+                      {isCredit(tx.type) ? '+' : '−'}{tx.amount_sats.toLocaleString()} sats
+                    </Text>
+                    <Badge
+                      label={isCredit(tx.type) ? 'Reçu' : 'Envoyé'}
+                      variant={isCredit(tx.type) ? 'success' : 'error'}
+                    />
+                  </View>
                 </View>
-                <View style={{ alignItems: 'flex-end', gap: 2 }}>
-                  <Text style={[textStyle('bodyMedium', isCredit(tx.type) ? colors.success : colors.error)]}>
-                    {isCredit(tx.type) ? '+' : '−'}{tx.amount_sats.toLocaleString()} sats
-                  </Text>
-                  <Badge
-                    label={isCredit(tx.type) ? 'Reçu' : 'Envoyé'}
-                    variant={isCredit(tx.type) ? 'success' : 'error'}
-                  />
-                </View>
-              </View>
-            ))}
-          </View>
+              ))}
+            </View>
+          )}
         </View>
       </ScrollView>
     </View>
@@ -282,5 +286,9 @@ const styles = StyleSheet.create({
   txIconWrap: {
     width: 36, height: 36, borderRadius: 18,
     alignItems: 'center', justifyContent: 'center',
+  },
+  emptyState: {
+    alignItems: 'center', justifyContent: 'center',
+    paddingVertical: spacing.xl, gap: spacing.md,
   },
 });

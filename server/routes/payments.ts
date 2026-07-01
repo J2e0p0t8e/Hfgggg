@@ -6,13 +6,10 @@ import { users, transactions } from '../db/schema';
 import { requireAuth } from '../middleware/auth';
 import { TransactionType, TransactionStatus } from '../types/index';
 import { getSatToXofRate } from '../lib/exchange';
+import { LNBITS_URL, IZICHANGE_URL, IZICHANGE_API_KEY } from '../lib/config';
 
 const app = new Hono();
 app.use('*', requireAuth);
-
-const LNBITS_URL    = process.env.LNBITS_URL        ?? 'https://legend.lnbits.com';
-const IZICHANGE_URL = process.env.IZICHANGE_URL     ?? 'https://api.izichangepay.com';
-const IZICHANGE_KEY = process.env.IZICHANGE_API_KEY ?? '';
 
 // Montant minimum en sats pour un retrait (frais de réseau Lightning)
 const MIN_WITHDRAW_SATS = 1_000;
@@ -20,12 +17,6 @@ const MIN_WITHDRAW_SATS = 1_000;
 // ─────────────────────────────────────────────────────────────────────────────
 // POST /api/payments/withdraw
 // Retire des sats → XOF via IziChangePay.
-//
-// Flux :
-//  1. Valider le solde LNbits de l'user
-//  2. IziChangePay crée un ordre → retourne une invoice bolt11
-//  3. On paie l'invoice depuis le wallet LNbits de l'user
-//  4. IziChangePay envoie le MoMo au numéro indiqué
 // ─────────────────────────────────────────────────────────────────────────────
 app.post('/withdraw', async (c) => {
   const auth   = getAuth(c);
@@ -47,17 +38,17 @@ app.post('/withdraw', async (c) => {
     return c.json({ error: 'Opérateur requis (wave, orange, mtn, moov)' }, 400);
   }
 
-  if (!IZICHANGE_KEY) {
-    return c.json({ error: 'Service de retrait non configuré sur le serveur' }, 500);
+  if (!IZICHANGE_API_KEY) {
+    return c.json({ error: 'Service de retrait non configuré sur le serveur (IZICHANGE_API_KEY manquante)' }, 500);
   }
 
-  // ── Charger l'user et sa clé LNbits ──────────────────────────────────────
+  // ── Charger l'user et sa clé LNbits ─────────────────────────────────────
   const [user] = await db.select().from(users).where(eq(users.id, userId)).limit(1);
   if (!user?.lnbitsVaultKey) {
-    return c.json({ error: 'Wallet non configuré' }, 404);
+    return c.json({ error: 'Wallet non configuré — appelez /api/users/provision' }, 404);
   }
 
-  // ── Vérifier le solde avant de tenter le retrait ─────────────────────────
+  // ── Vérifier le solde ────────────────────────────────────────────────────
   const balRes = await fetch(`${LNBITS_URL}/api/v1/wallet`, {
     headers: { 'X-Api-Key': user.lnbitsVaultKey },
   });
@@ -74,13 +65,8 @@ app.post('/withdraw', async (c) => {
     }, 402);
   }
 
-  // ── Estimer le montant XOF que l'user va recevoir ────────────────────────
-  let satToXof: number;
-  try {
-    satToXof = await getSatToXofRate();
-  } catch {
-    satToXof = 0.33; // fallback conservateur
-  }
+  // ── Taux de conversion XOF ───────────────────────────────────────────────
+  const satToXof = await getSatToXofRate();
   const estimatedXof = Math.floor(amountSats * satToXof);
 
   // ── Étape 1 : créer l'ordre de retrait chez IziChangePay ─────────────────
@@ -90,7 +76,7 @@ app.post('/withdraw', async (c) => {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'Authorization': `Bearer ${IZICHANGE_KEY}`,
+        'Authorization': `Bearer ${IZICHANGE_API_KEY}`,
       },
       body: JSON.stringify({
         amount_sats: amountSats,
@@ -113,10 +99,10 @@ app.post('/withdraw', async (c) => {
 
   const iziData = (await iziRes.json()) as {
     order_id:    string;
-    bolt11:      string;     // invoice Lightning à payer depuis notre wallet
-    amount_xof:  number;     // montant XOF que le user va recevoir
-    fee_sats?:   number;     // frais de conversion
-    expires_at?: string;     // expiration de l'invoice
+    bolt11:      string;
+    amount_xof:  number;
+    fee_sats?:   number;
+    expires_at?: string;
   };
 
   if (!iziData.bolt11 || !iziData.order_id) {
@@ -135,7 +121,6 @@ app.post('/withdraw', async (c) => {
       body: JSON.stringify({ out: true, bolt11: iziData.bolt11 }),
     });
   } catch {
-    // Invoice créée chez IziChangePay mais non payée — enregistrer FAILED
     await db.insert(transactions).values({
       userId,
       type:      TransactionType.SEND,
@@ -148,7 +133,7 @@ app.post('/withdraw', async (c) => {
   }
 
   if (!payRes.ok) {
-    const err = (await payRes.json()) as { detail?: string };
+    const err = (await payRes.json().catch(() => ({}))) as { detail?: string };
     await db.insert(transactions).values({
       userId,
       type:      TransactionType.SEND,
@@ -162,7 +147,6 @@ app.post('/withdraw', async (c) => {
 
   const payData = (await payRes.json()) as { payment_hash: string };
 
-  // ── Enregistrer la transaction en base ───────────────────────────────────
   await db.insert(transactions).values({
     userId,
     type:      TransactionType.SEND,
@@ -185,19 +169,18 @@ app.post('/withdraw', async (c) => {
 
 // ─────────────────────────────────────────────────────────────────────────────
 // GET /api/payments/status/:orderId
-// Vérifie le statut d'un retrait chez IziChangePay.
 // ─────────────────────────────────────────────────────────────────────────────
 app.get('/status/:orderId', async (c) => {
   const { orderId } = c.req.param();
 
-  if (!IZICHANGE_KEY) {
+  if (!IZICHANGE_API_KEY) {
     return c.json({ error: 'Service de retrait non configuré' }, 500);
   }
 
   let res: Response;
   try {
     res = await fetch(`${IZICHANGE_URL}/v1/withdraw/${orderId}`, {
-      headers: { 'Authorization': `Bearer ${IZICHANGE_KEY}` },
+      headers: { 'Authorization': `Bearer ${IZICHANGE_API_KEY}` },
     });
   } catch {
     return c.json({ error: 'Impossible de joindre IziChangePay' }, 502);
@@ -221,7 +204,6 @@ app.get('/status/:orderId', async (c) => {
 
 // ─────────────────────────────────────────────────────────────────────────────
 // GET /api/payments/providers
-// Liste des opérateurs MoMo disponibles avec limites et pays
 // ─────────────────────────────────────────────────────────────────────────────
 app.get('/providers', (c) => {
   return c.json({

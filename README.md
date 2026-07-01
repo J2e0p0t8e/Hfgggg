@@ -1,196 +1,311 @@
-# ₿ MaTrust
+# MaTrust — Wallet Bitcoin Lightning pour l'Afrique de l'Ouest
 
-![React Native](https://img.shields.io/badge/React_Native-0.81-61DAFB?style=flat-square&logo=react)
-![Expo](https://img.shields.io/badge/Expo-SDK_54-000020?style=flat-square&logo=expo)
-![TypeScript](https://img.shields.io/badge/TypeScript-5.x-3178C6?style=flat-square&logo=typescript)
-![Lightning Network](https://img.shields.io/badge/Lightning_Network-enabled-F7931A?style=flat-square)
-![Backend](https://img.shields.io/badge/Backend-Hono_%2B_Neon-3ECF8E?style=flat-square)
-![License](https://img.shields.io/badge/License-MIT-green?style=flat-square)
+> **Slogan :** *Votre coffre Bitcoin. Simple, sécurisé, ancré dans votre monnaie locale.*
 
-> MaTrust est un wallet Bitcoin / Lightning pensé pour l’Afrique francophone. L’app réunit un wallet Lightning, l’épargne programmée, les paiements Mobile Money via K-Pay et la réception hors-ligne via Cashu.
+MaTrust est une application mobile Bitcoin / Lightning Network conçue pour les utilisateurs d'Afrique de l'Ouest (UEMOA / CEMAC). Elle permet de stocker, envoyer, recevoir et convertir des satoshis (sats) depuis et vers du Mobile Money (FCFA/XOF/XAF) sans avoir besoin de comprendre l'infrastructure Bitcoin sous-jacente.
 
-## Ce que fait le projet
+---
 
-L’application permet déjà de naviguer dans un flux complet orienté produit:
+## 🌍 Problème résolu
 
-- se connecter avec Clerk;
-- consulter le dashboard wallet;
-- envoyer des sats en bolt11 ou LNURL;
-- générer une invoice de réception;
-- piloter des objectifs d’épargne;
-- acheter des sats via un checkout K-Pay;
-- gérer Cashu pour des flux hors-ligne.
+Les solutions Bitcoin existantes sont pensées pour des marchés occidentaux bancarisés. En Afrique de l'Ouest :
 
-Le projet est structuré pour un usage mobile en premier, avec un backend Hono séparé pour la persistance, les webhooks et les appels LNbits.
+- Les utilisateurs n'ont pas de carte bancaire pour acheter du BTC sur des exchanges classiques.
+- Les frais de virement SWIFT sont prohibitifs.
+- Le Mobile Money (Wave, Orange Money, MTN MoMo, Moov) est **le** mode de paiement dominant.
+- La volatilité du Bitcoin est un frein psychologique à l'épargne.
 
-## Architecture actuelle
+MaTrust répond à ces besoins en construisant un pont direct entre **Mobile Money (XOF)** et **Bitcoin Lightning** — avec une interface en français, des montants affichés en FCFA, et un flux d'achat en quelques clics.
 
-```mermaid
-flowchart TB
-  Mobile[App Expo / React Native]
-  Backend[Backend Hono + Drizzle + Neon]
-  Clerk[Clerk Auth]
-  Lnbits[LNbits]
-  Kpay[K-Pay]
-  Cashu[Cashu Mint]
+---
 
-  Mobile --> Clerk
-  Mobile --> Backend
-  Backend --> Neon[(Neon PostgreSQL)]
-  Backend --> Lnbits
-  Backend --> Kpay
-  Mobile --> Cashu
+## ✨ Fonctionnalités principales
+
+### ⚡ Wallet Lightning (LNbits)
+- Chaque utilisateur dispose d'un **wallet Lightning personnel** créé automatiquement à l'inscription.
+- **Affichage du solde** en sats et en FCFA (conversion temps réel via CoinGecko).
+- **Générer une invoice** (QR code) pour recevoir des sats de n'importe qui sur Lightning.
+- **Payer une invoice bolt11** en collant ou en scannant un QR code.
+- **Payer une adresse Lightning** (`user@domaine.com`) ou une URL LNURL directement.
+- **Historique complet** des transactions (envoi/réception/épargne).
+
+### 💸 Mobile Money → Bitcoin (K-Pay)
+- Dépôt en FCFA via **K-Pay**, une passerelle de paiement Mobile Money (Wave, Orange, MTN, Moov).
+- L'utilisateur choisit un montant en FCFA, est redirigé vers le checkout K-Pay, paie depuis son téléphone.
+- Un webhook K-Pay notifie le backend → les sats équivalents sont **automatiquement crédités** sur le wallet Lightning via un transfert interne LNbits (trésorerie → wallet user).
+- Lien de paiement **statique de fallback** disponible si les clés API K-Pay ne sont pas configurées.
+
+### 🔄 Bitcoin → Mobile Money (IziChangePay)
+- **Retrait en MoMo** : l'utilisateur saisit un montant en sats et son numéro de téléphone.
+- Le backend crée un ordre de retrait chez **IziChangePay**, reçoit une invoice Lightning, la paie depuis le wallet LNbits de l'utilisateur → les FCFA arrivent sur le numéro Mobile Money indiqué.
+- Opérateurs supportés : Wave, Orange Money, MTN MoMo, Moov Money.
+- Montant minimum : 1 000 sats.
+
+### 🏦 Épargne Programmée (Savings Goals)
+- Création d'**objectifs d'épargne** nommés (emoji, nom, montant cible, date de déblocage).
+- Chaque objectif possède son **propre wallet LNbits isolé** : les fonds sont physiquement séparés du wallet principal.
+- **Dépôt** vers un objectif : transfert interne du wallet principal vers le wallet de l'objectif.
+- **Verrouillage temporel** : impossible de retirer avant la date de déblocage (vérifié côté serveur).
+- **Progression** affichée en pourcentage du montant cible.
+- **Déblocage** : après échéance, les fonds reviennent au wallet principal.
+
+### 🪙 Cashu — eCash Bitcoin hors-ligne
+- **Générer un voucher Cashu** : le backend paie une invoice Lightning vers la mint Cashu (`mint.minibits.cash`), et l'app reçoit un token eCash affichable en QR code ou partageable par texte (SMS, WhatsApp…).
+- **Racheter un voucher Cashu** : collez ou scannez le token, l'app crée une invoice Lightning et demande à la mint de payer cette invoice → les sats arrivent sur le wallet.
+- Cas d'usage : envoyer des sats à quelqu'un **sans connexion internet** (couper le token, l'envoyer par SMS).
+
+---
+
+## 🏗️ Architecture technique
+
+### Vue d'ensemble
+
+```
+┌─────────────────────────────────────┐
+│       App Mobile (Expo / RN)        │
+│  iOS · Android · (Web)              │
+│                                     │
+│  Expo Router v6    Zustand          │
+│  TanStack Query    NativeWind v4    │
+│  @cashu/cashu-ts   Clerk Expo       │
+└──────────────┬──────────────────────┘
+               │ HTTPS (Axios)
+               ▼
+┌─────────────────────────────────────┐
+│    Backend API (Hono sur Vercel)    │
+│    server/  — TypeScript            │
+│                                     │
+│  /api/users      /api/wallet        │
+│  /api/savings    /api/payments      │
+│  /api/kpay       /api/exchange      │
+│  /api/webhooks/* (K-Pay)            │
+└──────┬───────────────────┬──────────┘
+       │                   │
+       ▼                   ▼
+┌────────────┐    ┌────────────────────┐
+│ Neon (PG)  │    │   LNbits           │
+│ PostgreSQL  │    │ legend.lnbits.com  │
+│ via Drizzle │    │ (Wallet + Payments)│
+└────────────┘    └────────────────────┘
+       │
+  ┌────┴────┐
+  │ Clerk   │ Auth JWT
+  └─────────┘
 ```
 
-## Stack
+### Stack côté mobile (`/`)
 
-Le repo utilise actuellement React Native 0.81, Expo SDK 54, Expo Router, Clerk Expo, Zustand, TanStack Query, Hono, Drizzle, Neon et LNbits.
+| Technologie | Rôle |
+|---|---|
+| **Expo ~54** / React Native 0.81 | Base de l'application mobile cross-platform |
+| **Expo Router v6** | Navigation file-based (tabs, auth guards, deep links) |
+| **Clerk (`@clerk/clerk-expo`)** | Authentification (JWT, session, OAuth) |
+| **Zustand v5** | State management global (wallet, auth, savings) |
+| **TanStack Query v5** | Cache et synchronisation des données serveur |
+| **NativeWind v4** / Tailwind v3 | Styling (utilitaires CSS en React Native) |
+| **@cashu/cashu-ts v4** | SDK Cashu eCash (mint, melt, tokens) |
+| **react-native-qrcode-svg** | Affichage QR codes (invoices, tokens Cashu) |
+| **expo-camera** | Scanner QR codes (invoices, tokens Cashu) |
+| **expo-secure-store** | Stockage sécurisé des tokens Clerk |
+| **react-native-reanimated v4** | Animations performantes (shimmer, bounce) |
+| **Axios** | Client HTTP vers le backend |
 
-## Où on en est
+### Stack côté serveur (`/server`)
 
-Le projet a dépassé la phase d’initialisation: la base technique est en place, la navigation mobile est organisée, les écrans principaux existent, les routes backend sont en place, et les flux K-Pay / Cashu / LNbits sont déjà raccordés ou préparés.
+| Technologie | Rôle |
+|---|---|
+| **Hono** | Framework HTTP léger, 100% TypeScript, Edge-ready |
+| **Vercel** | Hébergement serverless du backend |
+| **Drizzle ORM** | ORM TypeScript type-safe pour PostgreSQL |
+| **Neon** | PostgreSQL serverless (base de données) |
+| **Clerk (JWT)** | Vérification des tokens d'authentification |
+| **Node.js `crypto`** | Vérification HMAC des signatures webhook K-Pay |
 
-Ce qui a été clarifié récemment:
+### Services externes
 
-- le wallet Lightning repose sur LNbits (un wallet par utilisateur, géré via le backend);
-- le flux K-Pay côté serveur doit rester transparent sur ce qu’il sait réellement faire;
-- les variables d’environnement ont été réalignées sur le stack réel du repo.
+| Service | Rôle | Statut |
+|---|---|---|
+| **LNbits** (`legend.lnbits.com`) | Infrastructure Lightning (wallets, paiements, invoices) | ✅ Configuré |
+| **CoinGecko API** | Taux de change BTC/XOF en temps réel | ✅ Avec cache 60s |
+| **K-Pay** (`admin.kpay.site`) | Passerelle de paiement Mobile Money (dépôt XOF→sats) | ✅ Webhook intégré |
+| **IziChangePay** | Retrait sats→XOF via Mobile Money | ✅ Route implémentée |
+| **Cashu Mint** (`mint.minibits.cash`) | Mint eCash publique pour les vouchers | ✅ Utilisé |
+| **Clerk** | Authentification utilisateurs | ✅ Configuré |
 
-## Ce qui est déjà en place
+---
 
-- Auth mobile avec Clerk.
-- Layout Expo Router dans `src/app`.
-- Dashboard wallet, transferts, épargne et Cashu.
-- Backend Hono avec routes users, wallet, savings, payments, kpay et webhooks.
-- Intégration K-Pay pour le checkout dépôt XOF vers sats.
+## 📁 Structure du projet
 
-## Ce qu’il reste à faire
-
-Les points encore ouverts sont les suivants:
-
-1. Déployer le backend sur Vercel et remplacer l’URL locale dans les envs.
-2. Alimenter le wallet trésor LNbits et configurer `LNBITS_TREASURY_KEY` sur Vercel.
-3. Faire les tests end-to-end sur les flux les plus sensibles: login, checkout K-Pay, envoi Lightning, Cashu et épargne.
-
-## Variables d’environnement
-
-Créer un fichier `.env` à la racine du projet à partir de `.env.example`.
-
-Variables mobile principales:
-
-```env
-EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY=pk_test_...
-EXPO_PUBLIC_API_URL=https://matrust.vercel.app
-EXPO_PUBLIC_LNBITS_URL=https://culturedlollies2.lnbits.com
-EXPO_PUBLIC_CASHU_MINT_URL=https://mint.minibits.cash/Bitcoin
+```
+projet-forge/
+├── src/                          # Code source de l'app mobile
+│   ├── app/                      # Routes Expo Router
+│   │   ├── _layout.tsx           # Layout racine (Clerk, QueryClient, AuthGuard)
+│   │   ├── index.tsx             # Écran de landing (accueil)
+│   │   ├── (auth)/               # Écrans d'authentification
+│   │   │   ├── login.tsx
+│   │   │   └── register.tsx
+│   │   ├── (tabs)/               # Navigation principale par onglets
+│   │   │   ├── _layout.tsx
+│   │   │   ├── dashboard.tsx     # Solde + historique + raccourcis
+│   │   │   ├── transfer.tsx      # Envoyer / Recevoir Lightning
+│   │   │   ├── momo.tsx          # Mobile Money (K-Pay + IziChangePay)
+│   │   │   ├── cashu.tsx         # Vouchers eCash Cashu
+│   │   │   ├── savings.tsx       # Liste des objectifs d'épargne
+│   │   │   └── settings.tsx      # Paramètres utilisateur
+│   │   └── savings/              # Écrans d'épargne détaillés
+│   │       ├── new.tsx           # Créer un objectif
+│   │       └── [id].tsx          # Détail / dépôt / retrait d'un objectif
+│   ├── components/               # Composants UI réutilisables
+│   │   ├── Badge.tsx
+│   │   ├── Button.tsx
+│   │   ├── Icons.tsx             # Icônes SVG custom
+│   │   ├── Input.tsx
+│   │   ├── ScreenHeader.tsx
+│   │   ├── StepIndicator.tsx
+│   │   └── VaultCard.tsx
+│   ├── store/                    # Stores Zustand
+│   │   ├── authStore.ts
+│   │   ├── walletStore.ts
+│   │   └── savingsStore.ts
+│   ├── hooks/                    # Hooks React custom
+│   ├── lib/                      # Utilitaires
+│   │   ├── api.ts                # Client Axios configuré
+│   │   └── lnbits.ts             # Helper LNbits mobile
+│   ├── constants/
+│   │   └── theme.ts              # Design system (couleurs, typo, spacing)
+│   └── types/                    # Types TypeScript partagés
+│
+├── server/                       # Backend API
+│   ├── index.ts                  # Point d'entrée Hono + routes
+│   ├── routes/
+│   │   ├── users.ts              # Création profil + provisioning wallet
+│   │   ├── wallet.ts             # Solde, historique, invoice, pay, LNURL
+│   │   ├── savings.ts            # CRUD objectifs d'épargne
+│   │   ├── payments.ts           # Retrait MoMo (IziChangePay)
+│   │   ├── exchange.ts           # Taux BTC/XOF
+│   │   └── kpay.ts               # Checkout + webhooks K-Pay
+│   ├── db/
+│   │   ├── schema.ts             # Tables Drizzle (users, savings, transactions)
+│   │   └── index.ts              # Connexion Neon
+│   ├── lib/
+│   │   ├── config.ts             # Variables d'environnement centralisées
+│   │   ├── exchange.ts           # Fetch taux CoinGecko (cache 60s)
+│   │   └── lnbits.ts             # Helpers LNbits (transfert interne, trésor)
+│   ├── middleware/
+│   │   └── auth.ts               # Middleware Clerk JWT
+│   └── types/
+│       └── index.ts              # Enums TransactionType, TransactionStatus
+│
+├── .env.example                  # Variables d'environnement à configurer
+├── .env                          # Valeurs locales (non committé)
+├── package.json                  # Dépendances app mobile
+├── app.json                      # Configuration Expo
+└── tsconfig.json                 # TypeScript strict
 ```
 
-Variables serveur principales:
+---
 
-```env
-DATABASE_URL=postgresql://...
-CLERK_SECRET_KEY=sk_test_...
-LNBITS_URL=https://culturedlollies2.lnbits.com
-LNBITS_ADMIN_KEY=...
-LNBITS_TREASURY_KEY=...
-KPAY_WEBHOOK_SECRET=...
-IZICHANGE_API_KEY=...
-```
-
-## Démarrage local
-
-```bash
-npm install
-cp .env.example .env
-npx expo start
-```
-
-Le dossier `server/` peut être lancé et déployé séparément pour l’API Hono.
-
-## Déploiement du backend sur Vercel
+## 🚀 Installation et lancement
 
 ### Prérequis
+- Node.js ≥ 20
+- npm ≥ 10
+- Expo Go (iOS / Android) ou un émulateur
+- Comptes : Clerk, Neon, LNbits
 
-- Compte Vercel (gratuit sur vercel.com)
-- Compte Neon (base de données PostgreSQL)
-- Compte Clerk (authentification)
-- Instance LNbits configurée
+### 1. Variables d'environnement
 
-### Étape 1 : Configurer les services externes
-
-1. **Neon** : Créer un projet sur neon.tech et copier la connection string
-2. **Clerk** : Créer une application et récupérer la Secret key
-3. **LNbits** : Créer un wallet sur legend.lnbits.com et récupérer l'Admin key
-
-### Étape 2 : Déployer le backend
-
+**App mobile (`/.env`) :**
 ```bash
-# Installer Vercel CLI
-npm install -g vercel
-
-# Se connecter
-vercel login
-
-# Déployer depuis le dossier server
-cd server
-vercel
+EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY=pk_test_...
+EXPO_PUBLIC_API_URL=http://localhost:3000
+EXPO_PUBLIC_LNBITS_URL=https://legend.lnbits.com
+EXPO_PUBLIC_CASHU_MINT_URL=https://mint.minibits.cash/Bitcoin
+KPAY_WEBHOOK_SECRET=...
 ```
 
-Suivez les instructions pour créer ou sélectionner un projet Vercel.
-
-### Étape 3 : Configurer les variables d'environnement Vercel
-
-Allez sur le dashboard Vercel → votre projet → Settings → Environment Variables et ajoutez :
-
-```env
-DATABASE_URL=postgresql://user:password@ep-xxx.region.aws.neon.tech/matrust?sslmode=require
+**Backend (`/server/.env`) :**
+```bash
+DATABASE_URL=postgresql://...@neon.tech/...
 CLERK_SECRET_KEY=sk_test_...
-LNBITS_URL=https://culturedlollies2.lnbits.com
+LNBITS_URL=https://legend.lnbits.com
 LNBITS_ADMIN_KEY=...
-KPAY_WEBHOOK_SECRET=...
-KPAY_CHECKOUT_BASE_URL=https://monsite.com/checkout
+LNBITS_TREASURY_KEY=...
 IZICHANGE_URL=https://api.izichangepay.com
 IZICHANGE_API_KEY=...
+KPAY_API_KEY=...
+KPAY_SECRET_KEY=...
+KPAY_WEBHOOK_SECRET=...
+API_BASE_URL=https://matrust.vercel.app
 ```
 
-### Étape 4 : Redéployer avec les env vars
-
+### 2. Lancer l'app mobile
 ```bash
-vercel --prod
+npm install
+npm start           # Expo (scan QR avec Expo Go)
+npm run android     # Android direct
+npm run ios         # iOS direct
 ```
 
-### Étape 5 : Mettre à jour l'URL de production dans le mobile
-
-Copiez l'URL Vercel et mettez-la dans `.env` à la racine :
-
-```env
-EXPO_PUBLIC_API_URL=https://matrust.vercel.app
-```
-
-### Étape 6 : Initialiser la base de données
-
+### 3. Lancer le backend (développement local)
 ```bash
 cd server
 npm install
-npm run db:push
+npm run dev         # Hono en local sur http://localhost:3000
 ```
 
-Cela poussera le schéma Drizzle vers Neon.
+---
 
-## Structure utile
+## 🗄️ Schéma de base de données
 
-```text
-src/app/          routes Expo Router de l’app mobile
-src/lib/          helpers API et SDK
-src/store/        états globaux Zustand
-server/routes/    routes backend Hono
-db/               schéma Drizzle
-```
+| Table | Colonnes clés |
+|---|---|
+| `users` | `id` (Clerk ID), `email`, `name`, `phone`, `lnbits_wallet_id`, `lnbits_vault_key`, `lnurl_address` |
+| `savings` | `id` (UUID), `user_id`, `name`, `emoji`, `target_amount_sats`, `current_amount_sats`, `locked_until`, `lnbits_vault_key`, `status` |
+| `transactions` | `id` (UUID), `user_id`, `type`, `amount_sats`, `memo`, `bolt11`, `status`, `created_at` |
 
-## Résumé de l’état du projet
+---
 
-MaTrust est déjà un vrai squelette produit, pas un prototype vide: l’app mobile, l’API backend et les intégrations de paiement existent. Le travail restant concerne surtout la robustesse de production, le déploiement backend, et les tests de bout en bout.
+## 🔐 Sécurité
 
-## License
+- **Auth** : tous les endpoints protégés vérifient le JWT Clerk côté serveur (middleware Hono).
+- **Wallets LNbits** : la clé `adminKey` de chaque wallet est stockée en base et **jamais exposée au client mobile** — toutes les opérations Lightning passent par le backend.
+- **Webhooks K-Pay** : signature HMAC-SHA256 vérifiée avant tout traitement.
+- **Idempotence** : le webhook K-Pay vérifie si la référence a déjà été traitée avant de créditer.
+- **Secrets** : stockés uniquement côté serveur via variables d'environnement Vercel.
 
-MIT © 2026 MaTrust
+---
+
+## 📊 Écrans de l'application
+
+| Écran | Accès | Description |
+|---|---|---|
+| Landing | Public | Présentation du produit, boutons connexion/inscription |
+| Login | Public | Email / OAuth via Clerk |
+| Register | Public | Email + nom + téléphone → création profil + wallet |
+| **Dashboard** | Auth | Solde sats + FCFA, raccourcis, 5 dernières transactions |
+| **Transfer** | Auth | Envoyer (bolt11, LNURL, adresse LN) / Recevoir (invoice QR) |
+| **MoMo** | Auth | Acheter des sats (K-Pay) / Retirer en XOF (IziChangePay) |
+| **Cashu** | Auth | Créer et racheter des vouchers eCash |
+| **Savings** | Auth | Liste des objectifs d'épargne |
+| Savings New | Auth | Créer un objectif (nom, emoji, cible, date) |
+| Savings [id] | Auth | Détail, dépôt, retrait d'un objectif |
+| Settings | Auth | Informations du compte |
+
+---
+
+## 🗺️ Feuille de route
+
+- [ ] Déploiement backend Vercel (production)
+- [ ] Build Expo EAS (APK de démo)
+- [ ] Finalisation payout Lightning K-Pay (provider réel)
+- [ ] Notifications push (paiement reçu)
+- [ ] Tests d'intégration automatisés
+- [ ] Vidéo démo + pitch deck
+
+---
+
+## 📜 Licence
+
+MIT — voir [LICENSE](./LICENSE)

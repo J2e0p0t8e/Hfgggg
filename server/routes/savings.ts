@@ -1,11 +1,12 @@
-import { Hono } from "hono";
-import { getAuth } from "@hono/clerk-auth";
-import { eq, and } from "drizzle-orm";
-import { db } from "../db/index";
-import { users, savings } from "../db/schema";
-import { requireAuth } from "../middleware/auth";
-import type { DbSavings } from "../db/schema";
-import { internalTransfer } from "../lib/lnbits";
+import { Hono } from 'hono';
+import { getAuth } from '@hono/clerk-auth';
+import { eq, and } from 'drizzle-orm';
+import { db } from '../db/index';
+import { users, savings } from '../db/schema';
+import { requireAuth } from '../middleware/auth';
+import type { DbSavings } from '../db/schema';
+import { internalTransfer } from '../lib/lnbits';
+import { LNBITS_URL, LNBITS_ADMIN_KEY } from '../lib/config';
 
 /**
  * Convertit un enregistrement Drizzle (camelCase) vers le format
@@ -29,18 +30,13 @@ function toClientGoal(g: DbSavings) {
   };
 }
 
-const LNBITS_URL       = process.env.LNBITS_URL        ?? 'https://legend.lnbits.com';
-const LNBITS_ADMIN_KEY = process.env.LNBITS_ADMIN_KEY  ?? '';
-
 const app = new Hono();
-
-app.use("*", requireAuth);
+app.use('*', requireAuth);
 
 /**
  * GET /api/savings
- * Liste tous les objectifs de l'user.
  */
-app.get("/", async (c) => {
+app.get('/', async (c) => {
   const auth = getAuth(c);
   const goals = await db
     .select()
@@ -52,10 +48,9 @@ app.get("/", async (c) => {
 
 /**
  * POST /api/savings
- * Crée un objectif d'épargne et un wallet LNbits secondaire.
  * Body: { name, emoji, targetAmountSats, lockedUntil }
  */
-app.post("/", async (c) => {
+app.post('/', async (c) => {
   const auth = getAuth(c);
   const userId = auth!.userId!;
 
@@ -63,47 +58,59 @@ app.post("/", async (c) => {
     name: string;
     emoji: string;
     targetAmountSats: number;
-    lockedUntil: string; // ISO date string
+    lockedUntil: string;
   }>();
 
-  if (!name || !targetAmountSats || !lockedUntil) {
-    return c.json(
-      { error: "name, targetAmountSats et lockedUntil sont requis" },
-      400,
-    );
+  // ── Validation ─────────────────────────────────────────────────────────────
+  if (!name?.trim()) {
+    return c.json({ error: 'name est requis' }, 400);
+  }
+  if (!targetAmountSats || targetAmountSats <= 0) {
+    return c.json({ error: 'targetAmountSats doit être > 0' }, 400);
+  }
+  if (!lockedUntil) {
+    return c.json({ error: 'lockedUntil est requis' }, 400);
+  }
+  const unlockDate = new Date(lockedUntil);
+  if (isNaN(unlockDate.getTime())) {
+    return c.json({ error: 'lockedUntil doit être une date ISO valide' }, 400);
   }
 
-  // Créer un wallet LNbits secondaire pour cet objectif
-  let lnbitsWalletId = "";
-  let lnbitsVaultKey = "";
+  // ── Créer un wallet LNbits secondaire pour cet objectif ───────────────────
+  let lnbitsWalletId = '';
+  let lnbitsVaultKey = '';
 
-  try {
-    const res = await fetch(`${LNBITS_URL}/api/v1/wallets`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Api-Key':    LNBITS_ADMIN_KEY,
-      },
-      body: JSON.stringify({ name: `${name} — épargne MaTrust` }),
-    });
+  if (LNBITS_ADMIN_KEY) {
+    try {
+      const res = await fetch(`${LNBITS_URL}/api/v1/wallets`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Api-Key':    LNBITS_ADMIN_KEY,
+        },
+        body: JSON.stringify({ name: `${name.trim()} — épargne MaTrust` }),
+      });
 
-    if (res.ok) {
-      const wallet = (await res.json()) as { id: string; adminkey: string };
-      lnbitsWalletId = wallet.id;
-      lnbitsVaultKey = wallet.adminkey;   // adminkey pour pouvoir payer
+      if (res.ok) {
+        const wallet = (await res.json()) as { id: string; adminkey: string };
+        lnbitsWalletId = wallet.id;
+        lnbitsVaultKey = wallet.adminkey;
+      } else {
+        console.warn('[savings wallet] LNbits responded', res.status);
+      }
+    } catch (err) {
+      console.warn('[savings wallet] Wallet secondaire non créé :', err instanceof Error ? err.message : err);
     }
-  } catch {
-    // Wallet secondaire créé plus tard si LNbits indisponible
   }
 
   const [goal] = await db
     .insert(savings)
     .values({
       userId,
-      name,
-      emoji: emoji ?? "🎯",
+      name: name.trim(),
+      emoji: (emoji ?? '🎯').slice(0, 8), // limiter la taille
       targetAmountSats,
-      lockedUntil: new Date(lockedUntil),
+      lockedUntil: unlockDate,
       lnbitsWalletId,
       lnbitsVaultKey,
     })
@@ -114,18 +121,16 @@ app.post("/", async (c) => {
 
 /**
  * POST /api/savings/:id/deposit
- * Dépose des sats vers un objectif.
  * Body: { amountSats }
- * Transfert : wallet principal → wallet épargne.
  */
-app.post("/:id/deposit", async (c) => {
+app.post('/:id/deposit', async (c) => {
   const auth = getAuth(c);
   const userId = auth!.userId!;
-  const goalId = c.req.param("id");
+  const goalId = c.req.param('id');
 
   const { amountSats } = await c.req.json<{ amountSats: number }>();
   if (!amountSats || amountSats <= 0) {
-    return c.json({ error: "amountSats doit être > 0" }, 400);
+    return c.json({ error: 'amountSats doit être > 0' }, 400);
   }
 
   const [goal] = await db
@@ -134,9 +139,9 @@ app.post("/:id/deposit", async (c) => {
     .where(and(eq(savings.id, goalId), eq(savings.userId, userId)))
     .limit(1);
 
-  if (!goal) return c.json({ error: "Objectif introuvable" }, 404);
+  if (!goal) return c.json({ error: 'Objectif introuvable' }, 404);
   if (!goal.lnbitsVaultKey)
-    return c.json({ error: "Wallet épargne non configuré" }, 422);
+    return c.json({ error: 'Wallet épargne non configuré pour cet objectif' }, 422);
 
   const [user] = await db
     .select()
@@ -145,7 +150,7 @@ app.post("/:id/deposit", async (c) => {
     .limit(1);
 
   if (!user?.lnbitsVaultKey) {
-    return c.json({ error: "Wallet principal non configuré" }, 422);
+    return c.json({ error: 'Wallet principal non configuré — appelez /api/users/provision' }, 422);
   }
 
   try {
@@ -156,7 +161,7 @@ app.post("/:id/deposit", async (c) => {
       `Dépôt vers ${goal.name}`,
     );
   } catch (err) {
-    const msg = err instanceof Error ? err.message : "Transfert échoué";
+    const msg = err instanceof Error ? err.message : 'Transfert échoué';
     return c.json({ error: msg }, 502);
   }
 
@@ -171,13 +176,12 @@ app.post("/:id/deposit", async (c) => {
 
 /**
  * POST /api/savings/:id/unlock
- * Retire les fonds d'un objectif vers le wallet principal.
- * Vérifie que locked_until <= NOW(). Sinon : 403.
+ * Retire les fonds vers le wallet principal. Vérifie que locked_until <= NOW().
  */
-app.post("/:id/unlock", async (c) => {
+app.post('/:id/unlock', async (c) => {
   const auth = getAuth(c);
   const userId = auth!.userId!;
-  const goalId = c.req.param("id");
+  const goalId = c.req.param('id');
 
   const [goal] = await db
     .select()
@@ -185,21 +189,22 @@ app.post("/:id/unlock", async (c) => {
     .where(and(eq(savings.id, goalId), eq(savings.userId, userId)))
     .limit(1);
 
-  if (!goal) return c.json({ error: "Objectif introuvable" }, 404);
+  if (!goal) return c.json({ error: 'Objectif introuvable' }, 404);
 
-  // Vérifier la date de déverrouillage
   if (goal.lockedUntil > new Date()) {
     return c.json(
       {
-        error: "Objectif toujours verrouillé",
-        unlocksAt: goal.lockedUntil.toISOString(),
+        error:     'Objectif toujours verrouillé',
+        unlocksAt: goal.lockedUntil instanceof Date
+          ? goal.lockedUntil.toISOString()
+          : String(goal.lockedUntil),
       },
       403,
     );
   }
 
   if (!goal.lnbitsVaultKey)
-    return c.json({ error: "Wallet épargne non configuré" }, 422);
+    return c.json({ error: 'Wallet épargne non configuré' }, 422);
 
   const [user] = await db
     .select()
@@ -208,7 +213,7 @@ app.post("/:id/unlock", async (c) => {
     .limit(1);
 
   if (!user?.lnbitsVaultKey) {
-    return c.json({ error: "Wallet principal non configuré" }, 422);
+    return c.json({ error: 'Wallet principal non configuré' }, 422);
   }
 
   if ((goal.currentAmountSats ?? 0) > 0) {
@@ -220,14 +225,14 @@ app.post("/:id/unlock", async (c) => {
         `Retrait depuis ${goal.name}`,
       );
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "Transfert échoué";
+      const msg = err instanceof Error ? err.message : 'Transfert échoué';
       return c.json({ error: msg }, 502);
     }
   }
 
   const [updated] = await db
     .update(savings)
-    .set({ status: "UNLOCKED", currentAmountSats: 0 })
+    .set({ status: 'UNLOCKED', currentAmountSats: 0 })
     .where(eq(savings.id, goalId))
     .returning();
 

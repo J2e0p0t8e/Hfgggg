@@ -5,8 +5,7 @@ import { db } from '../db/index';
 import { users, transactions } from '../db/schema';
 import { requireAuth } from '../middleware/auth';
 import { TransactionType, TransactionStatus } from '../types/index';
-
-const LNBITS_URL = process.env.LNBITS_URL ?? 'https://culturedlollies2.lnbits.com';
+import { LNBITS_URL } from '../lib/config';
 
 const app = new Hono();
 
@@ -32,7 +31,7 @@ app.get('/balance', async (c) => {
   const user = await getUserWithKey(auth!.userId!);
 
   if (!user?.lnbitsVaultKey) {
-    return c.json({ error: 'Wallet non configuré' }, 404);
+    return c.json({ error: 'Wallet non configuré — appelez /api/users/provision' }, 404);
   }
 
   const res = await fetch(`${LNBITS_URL}/api/v1/wallet`, {
@@ -40,7 +39,8 @@ app.get('/balance', async (c) => {
   });
 
   if (!res.ok) {
-    return c.json({ error: 'Impossible de récupérer le solde' }, 502);
+    const errBody = (await res.json().catch(() => ({}))) as { detail?: string };
+    return c.json({ error: `Impossible de récupérer le solde LNbits : ${errBody.detail ?? res.status}` }, 502);
   }
 
   const data = (await res.json()) as { balance: number; name: string };
@@ -128,7 +128,8 @@ app.post('/invoice', async (c) => {
   });
 
   if (!res.ok) {
-    return c.json({ error: "Impossible de créer l'invoice" }, 502);
+    const errBody = (await res.json().catch(() => ({}))) as { detail?: string };
+    return c.json({ error: `Impossible de créer l'invoice : ${errBody.detail ?? res.status}` }, 502);
   }
 
   const data = (await res.json()) as {
@@ -138,9 +139,9 @@ app.post('/invoice', async (c) => {
   };
 
   return c.json({
-    paymentHash: data.payment_hash,
+    paymentHash:    data.payment_hash,
     paymentRequest: data.payment_request,
-    checkingId: data.checking_id ?? data.payment_hash,
+    checkingId:     data.checking_id ?? data.payment_hash,
   });
 });
 
@@ -148,7 +149,6 @@ app.post('/invoice', async (c) => {
  * POST /api/wallet/pay
  * Paye une invoice bolt11.
  * Body: { bolt11 }
- * Note : la validation biométrique doit être faite côté mobile AVANT d'appeler cette route.
  */
 app.post('/pay', async (c) => {
   const auth = getAuth(c);
@@ -174,7 +174,7 @@ app.post('/pay', async (c) => {
   });
 
   if (!res.ok) {
-    const err = (await res.json()) as { detail?: string };
+    const err = (await res.json().catch(() => ({}))) as { detail?: string };
     return c.json(
       { error: err.detail ?? 'Paiement échoué' },
       res.status as 400 | 402 | 502,
@@ -183,28 +183,37 @@ app.post('/pay', async (c) => {
 
   const data = (await res.json()) as { payment_hash: string };
 
+  // Récupérer le montant réel depuis LNbits après paiement
+  let amountSats = 0;
+  try {
+    const detailRes = await fetch(
+      `${LNBITS_URL}/api/v1/payments/${data.payment_hash}`,
+      { headers: { 'X-Api-Key': user.lnbitsVaultKey } },
+    );
+    if (detailRes.ok) {
+      const detail = (await detailRes.json()) as { amount?: number };
+      amountSats = Math.abs(Math.floor((detail.amount ?? 0) / 1000));
+    }
+  } catch {
+    // montant inconnu — on enregistre 0 plutôt que de bloquer
+  }
+
   // Enregistrer la transaction dans Neon
   await db.insert(transactions).values({
     userId: user.id,
     type: TransactionType.SEND,
-    amountSats: 0, // montant réel non connu ici sans décoder le bolt11
+    amountSats,
     bolt11,
     status: TransactionStatus.COMPLETED,
   });
 
-  return c.json({ paymentHash: data.payment_hash });
+  return c.json({ paymentHash: data.payment_hash, amountSats });
 });
 
 /**
  * POST /api/wallet/lnurl-pay
  * Résout une adresse Lightning (LNURL ou user@domain) et paie.
  * Body: { address: string, amountSats: number, comment?: string }
- *
- * Flux :
- *  1. Decode l'adresse → LNURL-pay endpoint
- *  2. Fetch les métadonnées du endpoint
- *  3. Demande une invoice pour le montant
- *  4. Paie l'invoice via LNbits
  */
 app.post('/lnurl-pay', async (c) => {
   const auth = getAuth(c);
@@ -224,15 +233,13 @@ app.post('/lnurl-pay', async (c) => {
     return c.json({ error: 'address et amountSats sont requis' }, 400);
   }
 
-  // ── Étape 1 : résoudre l'adresse Lightning (user@domain) ──────────────────
+  // ── Étape 1 : résoudre l'adresse Lightning ─────────────────────────────────
   let lnurlEndpoint: string;
 
   if (address.includes('@')) {
-    // Format : user@domain.com → /.well-known/lnurlp/user
     const [name, domain] = address.split('@');
     lnurlEndpoint = `https://${domain}/.well-known/lnurlp/${name}`;
   } else if (address.toLowerCase().startsWith('lnurl')) {
-    // LNURL bech32 — LNbits peut décoder nativement
     const decodeRes = await fetch(
       `${LNBITS_URL}/api/v1/lnurlscan/${address}`,
       { headers: { 'X-Api-Key': user.lnbitsVaultKey } },
@@ -259,8 +266,8 @@ app.post('/lnurl-pay', async (c) => {
   const meta = (await metaRes.json()) as {
     tag?: string;
     callback: string;
-    minSendable: number; // millisats
-    maxSendable: number; // millisats
+    minSendable: number;
+    maxSendable: number;
     metadata: string;
     commentAllowed?: number;
   };
@@ -288,10 +295,7 @@ app.post('/lnurl-pay', async (c) => {
     return c.json({ error: "Impossible d'obtenir l'invoice LNURL" }, 502);
   }
 
-  const invoiceData = (await invoiceRes.json()) as {
-    pr: string; // bolt11
-    routes?: unknown[];
-  };
+  const invoiceData = (await invoiceRes.json()) as { pr: string; routes?: unknown[] };
 
   if (!invoiceData.pr) {
     return c.json({ error: "L'invoice LNURL est vide" }, 502);
@@ -308,7 +312,7 @@ app.post('/lnurl-pay', async (c) => {
   });
 
   if (!payRes.ok) {
-    const err = (await payRes.json()) as { detail?: string };
+    const err = (await payRes.json().catch(() => ({}))) as { detail?: string };
     return c.json({ error: err.detail ?? 'Paiement LNURL échoué' }, 502);
   }
 
