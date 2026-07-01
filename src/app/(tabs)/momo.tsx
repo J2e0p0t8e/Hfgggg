@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import {
   View, Text, TouchableOpacity, ScrollView,
   Alert, StyleSheet, Platform, Linking,
@@ -12,8 +12,11 @@ import { ScreenHeader } from '@/components/ScreenHeader';
 import { colors, spacing, textStyle, radius, elevation } from '@/constants/theme';
 import { IconMobile, IconArrowDownLeft, IconArrowUpRight, IconBolt, IconSend } from '@/components/Icons';
 
-/** Lien de paiement K-Pay statique — toujours disponible (fallback & démo). */
-const KPAY_STATIC_LINK = 'https://kpay.site/pay/link/sat-payment-8428c8';
+/**
+ * ERR-011 : Lien K-Pay statique chargé depuis le backend (/api/kpay/static-link).
+ * Un fallback local est utilisé si le backend n'est pas joignable.
+ */
+const KPAY_STATIC_LINK_FALLBACK = 'https://kpay.site/pay/link/sat-payment-8428c8';
 
 const MIN_WITHDRAW_SATS = 1_000;
 
@@ -50,12 +53,22 @@ export default function MoMoScreen() {
   const [kpayAmountXof, setKpayAmountXof]   = useState('');
   const [isLoading, setIsLoading]           = useState(false);
   const [lastWithdraw, setLastWithdraw]     = useState<WithdrawResult | null>(null);
+  // ERR-011 : lien K-Pay chargé dynamiquement depuis le backend
+  const [kpayStaticLink, setKpayStaticLink] = useState(KPAY_STATIC_LINK_FALLBACK);
+  const linkFetchedRef                      = useRef(false);
 
   const { rate, balanceSats, fetchBalance, fetchRate } = useWalletStore();
 
   useEffect(() => {
     fetchRate();
     fetchBalance();
+    // Charger le lien statique K-Pay depuis le backend (une seule fois)
+    if (!linkFetchedRef.current) {
+      linkFetchedRef.current = true;
+      api.get<{ url: string }>('/api/kpay/static-link')
+        .then(({ data }) => { if (data?.url) setKpayStaticLink(data.url); })
+        .catch(() => { /* garde le fallback */ });
+    }
   }, []);
 
   // ── Dépôt K-Pay ────────────────────────────────────────────────────────────
@@ -71,19 +84,19 @@ export default function MoMoScreen() {
         '/api/kpay/checkout', { params: { amountXof } },
       );
       if (data.error) {
-        await Linking.openURL(KPAY_STATIC_LINK);
+        await Linking.openURL(kpayStaticLink);
         return;
       }
       await Linking.openURL(data.checkoutUrl);
     } catch {
-      try { await Linking.openURL(KPAY_STATIC_LINK); } catch { /* ignore */ }
+      try { await Linking.openURL(kpayStaticLink); } catch { /* ignore */ }
     } finally {
       setIsLoading(false);
     }
   }
 
   async function handleStaticKPay() {
-    await Linking.openURL(KPAY_STATIC_LINK);
+    await Linking.openURL(kpayStaticLink);
   }
 
   // ── Retrait IziChangePay ───────────────────────────────────────────────────

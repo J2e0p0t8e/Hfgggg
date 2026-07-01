@@ -34,6 +34,11 @@ app.post('/withdraw', async (c) => {
   if (!phone?.trim()) {
     return c.json({ error: 'Numéro de téléphone requis' }, 400);
   }
+  // ERR-015 : validation du format international (8 à 15 chiffres, préfixe + optionnel)
+  const phoneRegex = /^\+?[0-9]{8,15}$/;
+  if (!phoneRegex.test(phone.trim().replace(/\s/g, ''))) {
+    return c.json({ error: 'Format de numéro invalide. Exemple : +2250700000000' }, 400);
+  }
   if (!provider) {
     return c.json({ error: 'Opérateur requis (wave, orange, mtn, moov)' }, 400);
   }

@@ -51,6 +51,7 @@ app.get('/balance', async (c) => {
 /**
  * GET /api/wallet/transactions
  * Historique des transactions LNbits.
+ * Paramètres optionnels : ?limit=50&offset=0
  */
 app.get('/transactions', async (c) => {
   const auth = getAuth(c);
@@ -60,7 +61,11 @@ app.get('/transactions', async (c) => {
     return c.json({ error: 'Wallet non configuré' }, 404);
   }
 
-  const res = await fetch(`${LNBITS_URL}/api/v1/payments`, {
+  // ERR-025 : pagination pour éviter les timeouts sur wallets actifs
+  const limit  = Math.min(200, Math.max(1, Number(c.req.query('limit')  ?? 50)));
+  const offset = Math.max(0, Number(c.req.query('offset') ?? 0));
+
+  const res = await fetch(`${LNBITS_URL}/api/v1/payments?limit=${limit}&offset=${offset}`, {
     headers: { 'X-Api-Key': user.lnbitsVaultKey },
   });
 

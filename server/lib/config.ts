@@ -26,11 +26,20 @@ export const KPAY_WEBHOOK_SECRET = process.env.KPAY_WEBHOOK_SECRET ?? '';
 export const API_BASE_URL        = process.env.API_BASE_URL        ?? 'https://matrust.vercel.app';
 
 // ── Guards ───────────────────────────────────────────────────────────────────
-/** Lance une erreur explicite si une variable critique est absente au démarrage */
+/**
+ * Lance une erreur explicite si une variable critique est absente au démarrage.
+ * Variables requises : DATABASE_URL, CLERK_SECRET_KEY, LNBITS_ADMIN_KEY, LNBITS_TREASURY_KEY
+ * Variables optionnelles :
+ *   - IZICHANGE_API_KEY  : retrait sats→MoMo désactivé si absente
+ *   - KPAY_API_KEY / KPAY_SECRET_KEY : checkout dynamique K-Pay désactivé (lien statique utilisé)
+ *   - KPAY_WEBHOOK_SECRET : vérification HMAC désactivée si absente (dangereux en prod)
+ */
 export function assertRequiredEnvVars() {
   const missing: string[] = [];
-  if (!DATABASE_URL)    missing.push('DATABASE_URL');
-  if (!CLERK_SECRET_KEY) missing.push('CLERK_SECRET_KEY');
+  if (!DATABASE_URL)          missing.push('DATABASE_URL');
+  if (!CLERK_SECRET_KEY)      missing.push('CLERK_SECRET_KEY');
+  if (!LNBITS_ADMIN_KEY)      missing.push('LNBITS_ADMIN_KEY');
+  if (!LNBITS_TREASURY_KEY)   missing.push('LNBITS_TREASURY_KEY');
   if (missing.length > 0) {
     throw new Error(
       `Variables d'environnement manquantes : ${missing.join(', ')}\n` +

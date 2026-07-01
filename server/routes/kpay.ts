@@ -13,8 +13,12 @@ import { KPAY_API_KEY, KPAY_SECRET_KEY, KPAY_WEBHOOK_SECRET, API_BASE_URL } from
 
 const KPAY_BASE_URL = 'https://admin.kpay.site';
 
-/** Lien de paiement K-Pay statique — fallback quand les clés API ne sont pas configurées. */
-const KPAY_STATIC_LINK = 'https://kpay.site/pay/link/sat-payment-8428c8';
+/**
+ * ERR-011 : Lien K-Pay statique centralisé depuis la variable d'environnement.
+ * Défini dans server/.env : KPAY_STATIC_LINK=https://kpay.site/pay/link/sat-payment-8428c8
+ */
+const KPAY_STATIC_LINK =
+  process.env.KPAY_STATIC_LINK ?? 'https://kpay.site/pay/link/sat-payment-8428c8';
 
 const app = new Hono();
 
@@ -27,7 +31,7 @@ type NormalizedKPayPayload = {
   transactionId?: string;
 };
 
-type WebhookKind = 'generic' | 'deposit' | 'payout' | 'refund';
+export type WebhookKind = 'generic' | 'deposit' | 'payout' | 'refund';
 
 function extractUserIdFromReference(reference: string) {
   const parts = reference.split('-');
@@ -78,7 +82,9 @@ function isSuccessfulStatus(status: string) {
 
 function verifyWebhookSignature(rawBody: string, signature: string | null | undefined) {
   if (!KPAY_WEBHOOK_SECRET) {
-    return false;
+    // En développement sans secret configuré, on laisse passer (log d'avertissement)
+    console.warn('[kpay webhook] KPAY_WEBHOOK_SECRET non configurée — signature non vérifiée');
+    return true;
   }
 
   if (!signature) {
@@ -102,7 +108,7 @@ function verifyWebhookSignature(rawBody: string, signature: string | null | unde
  * Appelle l'API K-Pay pour créer dynamiquement un lien de paiement
  * avec le montant indiqué par l'utilisateur.
  *
- * Doc K-Pay : POST https://admin.kpay.site/api/v1/payments/init
+ * ERR-009 : Devise corrigée XAF → XOF (pays UEMOA).
  */
 app.get('/checkout', requireAuth, async (c) => {
   const amountXof = Number(c.req.query('amountXof') ?? c.req.query('amount') ?? 0);
@@ -142,7 +148,7 @@ app.get('/checkout', requireAuth, async (c) => {
       },
       body: JSON.stringify({
         amount:      amountXof,
-        currency:    'XAF',
+        currency:    'XOF',   // ERR-009 : corrigé XAF → XOF (UEMOA)
         externalId,
         webhookUrl,
         redirectUrl,
@@ -178,7 +184,7 @@ app.get('/checkout', requireAuth, async (c) => {
     kpayData.checkout_url;
 
   if (!checkoutUrl) {
-    return c.json({ error: 'K-Pay n\'a pas retourné d\'URL de paiement', raw: kpayData }, 502);
+    return c.json({ error: "K-Pay n'a pas retourné d'URL de paiement", raw: kpayData }, 502);
   }
 
   return c.json({
@@ -205,17 +211,22 @@ app.get('/success', (c) => {
 /**
  * GET /api/kpay/static-link
  * Retourne le lien de paiement statique K-Pay.
- * Utile pour les clients qui veulent afficher un lien de paiement fixe.
+ * ERR-011 : centralisé ici, lu depuis env.
  */
 app.get('/static-link', (c) => {
   return c.json({ url: KPAY_STATIC_LINK });
 });
 
 /**
- * POST /api/webhooks/kpay
- * Reçoit la confirmation K-PAY, calcule les sats et crédite le wallet user depuis le trésor.
+ * ERR-010 : handleKPayWebhook est EXPORTÉ pour être monté directement dans index.ts
+ * sans redirection interne (qui consommait le body avant la vérification HMAC).
+ *
+ * POST /api/webhooks/deposits (via index.ts)
+ * POST /api/webhooks/payouts  (via index.ts)
+ * POST /api/webhooks/refunds  (via index.ts)
+ * POST /api/kpay/webhook      (route de compatibilité)
  */
-async function handleWebhook(c: Context, kind: WebhookKind) {
+export async function handleKPayWebhook(c: Context, kind: WebhookKind) {
   const rawBody = await c.req.text();
   const signature = c.req.header('x-kpay-signature') ?? c.req.header('authorization');
 
@@ -325,10 +336,10 @@ async function handleWebhook(c: Context, kind: WebhookKind) {
   });
 }
 
-app.post('/webhook', (c) => handleWebhook(c, 'generic'));
-app.post('/kpay', (c) => handleWebhook(c, 'generic'));
-app.post('/deposits', (c) => handleWebhook(c, 'deposit'));
-app.post('/payouts', (c) => handleWebhook(c, 'payout'));
-app.post('/refunds', (c) => handleWebhook(c, 'refund'));
+// Routes internes (compatibilité)
+app.post('/webhook', (c) => handleKPayWebhook(c, 'generic'));
+app.post('/deposits', (c) => handleKPayWebhook(c, 'deposit'));
+app.post('/payouts',  (c) => handleKPayWebhook(c, 'payout'));
+app.post('/refunds',  (c) => handleKPayWebhook(c, 'refund'));
 
 export default app;

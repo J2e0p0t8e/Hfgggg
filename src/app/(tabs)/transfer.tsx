@@ -1,8 +1,9 @@
 import { useRef, useState, useEffect } from 'react';
 import {
   View, Text, TouchableOpacity, ScrollView,
-  Alert, StyleSheet, Platform, Modal, Clipboard,
+  Alert, StyleSheet, Platform, Modal,
 } from 'react-native';
+import Clipboard from '@react-native-clipboard/clipboard';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import QRCode from 'react-native-qrcode-svg';
 import { CameraView, useCameraPermissions } from 'expo-camera';

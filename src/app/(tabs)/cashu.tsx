@@ -1,12 +1,13 @@
 import { useState } from 'react';
 import {
   View, Text, TouchableOpacity, ScrollView,
-  Alert, StyleSheet, Platform, Modal, Clipboard,
+  Alert, StyleSheet, Platform, Modal,
 } from 'react-native';
+import Clipboard from '@react-native-clipboard/clipboard';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import QRCode from 'react-native-qrcode-svg';
 import { CameraView, useCameraPermissions } from 'expo-camera';
-import { Mint, Wallet, getEncodedToken, getDecodedToken } from '@cashu/cashu-ts';
+import { CashuMint, CashuWallet, getEncodedToken, getDecodedToken } from '@cashu/cashu-ts';
 import { api } from '@/lib/api';
 import { Input } from '@/components/Input';
 import { Button } from '@/components/Button';
@@ -14,8 +15,28 @@ import { ScreenHeader } from '@/components/ScreenHeader';
 import { colors, spacing, textStyle, radius, elevation } from '@/constants/theme';
 import { IconScan, IconCopy, IconCashu, IconInfo, IconCheck } from '@/components/Icons';
 
+// ERR-012 : Clipboard importé depuis @react-native-clipboard/clipboard (non déprécié)
+// ERR-006/007/008 : API @cashu/cashu-ts v4 — CashuMint + CashuWallet
+
 const SafeWrapper = Platform.OS === 'web' ? View : SafeAreaView;
 const DEFAULT_MINT = process.env.EXPO_PUBLIC_CASHU_MINT_URL ?? 'https://mint.minibits.cash/Bitcoin';
+
+/** Helper pour extraire un message d'erreur lisible depuis n'importe quel type */
+function getErrMsg(e: unknown, fallback: string): string {
+  if (e instanceof Error) return e.message;
+  if (typeof e === 'object' && e !== null) {
+    const obj = e as Record<string, unknown>;
+    if (typeof obj['response'] === 'object' && obj['response'] !== null) {
+      const resp = obj['response'] as Record<string, unknown>;
+      if (typeof resp['data'] === 'object' && resp['data'] !== null) {
+        const data = resp['data'] as Record<string, unknown>;
+        if (typeof data['error'] === 'string') return data['error'];
+      }
+    }
+    if (typeof obj['message'] === 'string') return obj['message'];
+  }
+  return fallback;
+}
 
 export default function CashuScreen() {
   const [genAmount, setGenAmount]       = useState('');
@@ -26,62 +47,128 @@ export default function CashuScreen() {
   const [scannerOpen, setScannerOpen]   = useState(false);
   const [permission, requestPermission] = useCameraPermissions();
 
+  /**
+   * ERR-007 : API Cashu v4 corrigée.
+   * Flux : createMintQuote → payer l'invoice via notre backend → mintProofs
+   */
   async function handleGenerate() {
     const sats = parseInt(genAmount, 10);
-    if (!genAmount || isNaN(sats) || sats <= 0) { Alert.alert('Montant invalide', 'Entrez un montant en sats.'); return; }
+    if (!genAmount || isNaN(sats) || sats <= 0) {
+      Alert.alert('Montant invalide', 'Entrez un montant en sats.');
+      return;
+    }
     setIsGenerating(true);
     try {
-      const mint   = new Mint(DEFAULT_MINT);
-      const wallet = new Wallet(mint);
+      const mint   = new CashuMint(DEFAULT_MINT);
+      const wallet = new CashuWallet(mint);
       await wallet.loadMint();
-      const quote = await mint.createMintQuoteBolt11({ amount: sats, unit: 'sat' });
+
+      // 1. Créer une quote de mint (obtient une invoice bolt11)
+      const quote = await wallet.createMintQuote(sats);
+
+      // 2. Payer l'invoice depuis notre wallet LNbits
       try {
         await api.post('/api/wallet/pay', { bolt11: quote.request });
-      } catch (e: any) {
-        throw new Error(`Paiement de l'invoice Cashu échoué : ${e?.response?.data?.error ?? e?.message}`);
+      } catch (e: unknown) {
+        throw new Error(`Paiement de l'invoice Cashu échoué : ${getErrMsg(e, 'Erreur inconnue')}`);
       }
-      const { proofs } = await wallet.ops.mintBolt11(sats, quote).run();
+
+      // 3. Émettre les tokens Cashu (API v4 : mintProofs)
+      const { proofs } = await wallet.mintProofs(sats, quote.quote);
+
+      // 4. Encoder le token
       const token = getEncodedToken({ mint: DEFAULT_MINT, proofs });
       setVoucherToken(token);
-    } catch (e: any) {
-      Alert.alert('Erreur', e?.message ?? 'Impossible de générer le voucher.');
-    } finally { setIsGenerating(false); }
+    } catch (e: unknown) {
+      // ERR-013 : distinction erreur mint vs erreur paiement
+      const msg = getErrMsg(e, 'Impossible de générer le voucher.');
+      const isMintError = msg.toLowerCase().includes('mint') || msg.toLowerCase().includes('réseau');
+      Alert.alert(
+        isMintError ? 'Mint indisponible' : 'Erreur',
+        isMintError
+          ? `La mint Cashu est peut-être hors ligne.\n${msg}`
+          : msg,
+      );
+    } finally {
+      setIsGenerating(false);
+    }
   }
 
+  /**
+   * ERR-006 + ERR-008 : API Cashu v4 corrigée.
+   * getDecodedToken accepte un seul argument en v4.
+   * Flux : décoder token → créer invoice réception → meltProofs
+   */
   async function handleRedeem() {
-    if (!redeemToken.trim()) { Alert.alert('Token manquant', 'Collez un token Cashu.'); return; }
+    if (!redeemToken.trim()) {
+      Alert.alert('Token manquant', 'Collez un token Cashu.');
+      return;
+    }
     setIsRedeeming(true);
     try {
-      const decoded   = getDecodedToken(redeemToken.trim(), []);
-      const mintUrl   = decoded.mint ?? DEFAULT_MINT;
-      const proofs    = decoded.proofs ?? [];
-      const totalSats = proofs.reduce((s: number, p: any) => s + (Number(p.amount) || 0), 0);
+      // ERR-006 : un seul argument, structure v4 : token.token[0].mint et token.token[0].proofs
+      const decoded = getDecodedToken(redeemToken.trim());
+
+      // Compatibilité v3/v4 : structure peut varier
+      const mintUrl = (decoded as { mint?: string }).mint
+        ?? decoded.token?.[0]?.mint
+        ?? DEFAULT_MINT;
+      const proofs  = (decoded as { proofs?: unknown[] }).proofs
+        ?? decoded.token?.[0]?.proofs
+        ?? [];
+
+      const totalSats = (proofs as Array<{ amount: number }>)
+        .reduce((s, p) => s + (Number(p.amount) || 0), 0);
+
       if (proofs.length === 0) throw new Error('Token invalide ou vide.');
       if (totalSats <= 0)      throw new Error('Le token ne contient pas de sats.');
-      const { data: inv } = await api.post<{ paymentRequest: string }>('/api/wallet/invoice', { amountSats: totalSats, memo: 'Rachat Cashu' });
+
+      // Créer une invoice de réception sur notre wallet
+      const { data: inv } = await api.post<{ paymentRequest: string }>(
+        '/api/wallet/invoice',
+        { amountSats: totalSats, memo: 'Rachat Cashu' },
+      );
       if (!inv?.paymentRequest) throw new Error("Le backend n'a pas pu créer l'invoice de réception.");
-      const mint   = new Mint(mintUrl);
-      const wallet = new Wallet(mint);
+
+      const mint   = new CashuMint(mintUrl);
+      const wallet = new CashuWallet(mint);
       await wallet.loadMint();
-      const meltQuote = await mint.createMeltQuoteBolt11({ request: inv.paymentRequest, unit: 'sat' });
-      await wallet.ops.meltBolt11(meltQuote, proofs).run();
-      Alert.alert('Sats crédités', `${totalSats} sats ont bien été crédités sur votre wallet.`);
+
+      // ERR-008 : API v4 — meltProofs au lieu de wallet.ops.meltBolt11
+      const meltQuote = await wallet.createMeltQuote(inv.paymentRequest);
+      await wallet.meltProofs(meltQuote, proofs as Parameters<typeof wallet.meltProofs>[1]);
+
+      Alert.alert('Sats crédités ✓', `${totalSats} sats ont bien été crédités sur votre wallet.`);
       setRedeemToken('');
-    } catch (e: any) {
-      Alert.alert('Erreur', e?.message ?? 'Impossible de racheter le voucher.');
-    } finally { setIsRedeeming(false); }
+    } catch (e: unknown) {
+      const msg = getErrMsg(e, 'Impossible de racheter le voucher.');
+      Alert.alert('Erreur', msg);
+    } finally {
+      setIsRedeeming(false);
+    }
   }
 
   async function openScanner() {
     if (!permission?.granted) {
       const { granted } = await requestPermission();
-      if (!granted) { Alert.alert('Permission refusée', 'Autorisez la caméra dans les paramètres.'); return; }
+      if (!granted) {
+        Alert.alert('Permission refusée', 'Autorisez la caméra dans les paramètres.');
+        return;
+      }
     }
     setScannerOpen(true);
   }
 
-  function handleQRScanned({ data }: { data: string }) { setScannerOpen(false); setRedeemToken(data); }
-  function copyToken() { Clipboard.setString(voucherToken); Alert.alert('Copié', 'Le token Cashu est dans votre presse-papiers.'); }
+  function handleQRScanned({ data }: { data: string }) {
+    setScannerOpen(false);
+    setRedeemToken(data);
+  }
+
+  // ERR-012 : Clipboard depuis @react-native-clipboard/clipboard
+  function copyToken() {
+    Clipboard.setString(voucherToken);
+    Alert.alert('Copié', 'Le token Cashu est dans votre presse-papiers.');
+  }
 
   return (
     <View style={styles.root}>

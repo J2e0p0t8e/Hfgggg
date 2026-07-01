@@ -7,20 +7,31 @@ import walletRoutes from './routes/wallet';
 import savingsRoutes from './routes/savings';
 import paymentsRoutes from './routes/payments';
 import exchangeRoutes from './routes/exchange';
-import kpayRoutes from './routes/kpay';
+import kpayRoutes, { handleKPayWebhook } from './routes/kpay';
+import { API_BASE_URL } from './lib/config';
 
 const app = new Hono();
 
 // ── Global middleware ─────────────────────────────────────────────────────────
 app.use('*', logger());
+
+// ERR-001 : CORS restreint en production — seuls les domaines autorisés peuvent appeler l'API
+const allowedOrigins = process.env.NODE_ENV === 'production'
+  ? [API_BASE_URL, 'https://matrust.vercel.app']
+  : ['*'];
+
 app.use(
   '*',
   cors({
-    origin: '*',
+    origin: allowedOrigins.length === 1 && allowedOrigins[0] === '*'
+      ? '*'
+      : (origin) => (allowedOrigins.includes(origin) ? origin : ''),
     allowHeaders: ['Content-Type', 'Authorization', 'X-K-PAY-Signature', 'X-KPAY-Signature'],
     allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    credentials: true,
   }),
 );
+
 // Clerk JWT verification — doit être avant les routes protégées
 app.use('*', clerkMiddleware());
 
@@ -32,30 +43,11 @@ app.route('/api/payments', paymentsRoutes);
 app.route('/api/exchange', exchangeRoutes);
 app.route('/api/kpay',     kpayRoutes);
 
-// ── Webhooks K-Pay (routes séparées, pas le même objet routeur) ───────────────
-// Le webhook URL configuré dans K-Pay pointe vers /api/webhooks/deposits
-app.post('/api/webhooks/deposits', (c) => {
-  // déléguer au handler kpay sans re-monter tout le routeur
-  const req = new Request(
-    c.req.url.replace('/api/webhooks/', '/api/kpay/'),
-    { method: c.req.method, headers: c.req.raw.headers, body: c.req.raw.body },
-  );
-  return app.fetch(req, c.env);
-});
-app.post('/api/webhooks/payouts',  (c) => {
-  const req = new Request(
-    c.req.url.replace('/api/webhooks/', '/api/kpay/'),
-    { method: c.req.method, headers: c.req.raw.headers, body: c.req.raw.body },
-  );
-  return app.fetch(req, c.env);
-});
-app.post('/api/webhooks/refunds', (c) => {
-  const req = new Request(
-    c.req.url.replace('/api/webhooks/', '/api/kpay/'),
-    { method: c.req.method, headers: c.req.raw.headers, body: c.req.raw.body },
-  );
-  return app.fetch(req, c.env);
-});
+// ── Webhooks K-Pay (ERR-010 : montés directement sans redirection interne) ────
+// Le payload est lu une seule fois, la signature est vérifiée correctement.
+app.post('/api/webhooks/deposits', (c) => handleKPayWebhook(c, 'deposit'));
+app.post('/api/webhooks/payouts',  (c) => handleKPayWebhook(c, 'payout'));
+app.post('/api/webhooks/refunds',  (c) => handleKPayWebhook(c, 'refund'));
 
 // ── Health check ──────────────────────────────────────────────────────────────
 app.get('/health', (c) => c.json({ status: 'ok', ts: new Date().toISOString() }));

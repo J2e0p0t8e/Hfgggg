@@ -101,7 +101,7 @@ function BalanceCard({ balanceSats, balanceXof, lnAddress }: { balanceSats: numb
         </TouchableOpacity>
         <TouchableOpacity
           style={[styles.actionBtn, styles.actionSecondary]}
-          onPress={() => router.push({ pathname: '/(tabs)/transfer', params: { tab: 'receive' } } as any)}
+          onPress={() => router.push('/(tabs)/transfer?tab=receive' as any)}
           accessibilityLabel="Recevoir des sats"
         >
           <IconArrowDownLeft size={15} color='#FFFFFF' strokeWidth={2} />
@@ -217,8 +217,20 @@ export default function DashboardScreen() {
                       {isCredit(tx.type) ? '+' : '−'}{tx.amount_sats.toLocaleString()} sats
                     </Text>
                     <Badge
-                      label={isCredit(tx.type) ? 'Reçu' : 'Envoyé'}
-                      variant={isCredit(tx.type) ? 'success' : 'error'}
+                      label={
+                        tx.type === TransactionType.DEPOSIT_SAVING
+                          ? 'Épargne'
+                          : isCredit(tx.type)
+                            ? 'Reçu'
+                            : 'Envoyé'
+                      }
+                      variant={
+                        tx.type === TransactionType.DEPOSIT_SAVING
+                          ? 'warning'
+                          : isCredit(tx.type)
+                            ? 'success'
+                            : 'error'
+                      }
                     />
                   </View>
                 </View>
