@@ -29,8 +29,8 @@ function toClientGoal(g: DbSavings) {
   };
 }
 
-const LNBITS_URL = process.env.LNBITS_URL ?? "https://culturedlollies2.lnbits.com";
-const LNBITS_ADMIN_KEY = process.env.LNBITS_ADMIN_KEY ?? "";
+const LNBITS_URL       = process.env.LNBITS_URL        ?? 'https://legend.lnbits.com';
+const LNBITS_ADMIN_KEY = process.env.LNBITS_ADMIN_KEY  ?? '';
 
 const app = new Hono();
 
@@ -78,22 +78,19 @@ app.post("/", async (c) => {
   let lnbitsVaultKey = "";
 
   try {
-    const res = await fetch(`${LNBITS_URL}/usermanager/api/v1/wallets`, {
-      method: "POST",
+    const res = await fetch(`${LNBITS_URL}/api/v1/wallets`, {
+      method: 'POST',
       headers: {
-        "Content-Type": "application/json",
-        "X-Api-Key": LNBITS_ADMIN_KEY,
+        'Content-Type': 'application/json',
+        'X-Api-Key':    LNBITS_ADMIN_KEY,
       },
-      body: JSON.stringify({
-        user_id: userId,
-        wallet_name: `${name} (épargne)`,
-      }),
+      body: JSON.stringify({ name: `${name} — épargne MaTrust` }),
     });
 
     if (res.ok) {
-      const wallet = (await res.json()) as { id: string; inkey: string };
+      const wallet = (await res.json()) as { id: string; adminkey: string };
       lnbitsWalletId = wallet.id;
-      lnbitsVaultKey = wallet.inkey;
+      lnbitsVaultKey = wallet.adminkey;   // adminkey pour pouvoir payer
     }
   } catch {
     // Wallet secondaire créé plus tard si LNbits indisponible

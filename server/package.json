@@ -3,12 +3,13 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "dev": "tsx watch index.ts",
-    "build": "tsc",
-    "start": "node dist/index.js",
+    "dev":       "tsx watch index.ts",
+    "dev:local": "tsx watch server.ts",
+    "build":     "tsc",
+    "start":     "node dist/index.js",
     "db:generate": "drizzle-kit generate",
-    "db:migrate": "drizzle-kit migrate",
-    "db:push": "drizzle-kit push"
+    "db:migrate":  "drizzle-kit migrate",
+    "db:push":     "drizzle-kit push"
   },
   "dependencies": {
     "@clerk/backend": "^1.0.0",

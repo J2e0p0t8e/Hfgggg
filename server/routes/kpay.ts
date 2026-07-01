@@ -10,11 +10,14 @@ import { TransactionStatus, TransactionType } from '../types/index';
 import { getSatToXofRate } from '../lib/exchange';
 import { getTreasuryKey, internalTransfer } from '../lib/lnbits';
 
-const KPAY_BASE_URL      = 'https://admin.kpay.site';
-const KPAY_API_KEY       = process.env.KPAY_API_KEY ?? '';
-const KPAY_SECRET_KEY    = process.env.KPAY_SECRET_KEY ?? '';
+const KPAY_BASE_URL       = 'https://admin.kpay.site';
+const KPAY_API_KEY        = process.env.KPAY_API_KEY ?? '';
+const KPAY_SECRET_KEY     = process.env.KPAY_SECRET_KEY ?? '';
 const KPAY_WEBHOOK_SECRET = process.env.KPAY_WEBHOOK_SECRET ?? '';
-const API_BASE_URL       = process.env.API_BASE_URL ?? 'https://matrust.vercel.app';
+const API_BASE_URL        = process.env.API_BASE_URL ?? 'https://matrust.vercel.app';
+
+/** Lien de paiement K-Pay statique — fallback quand les clés API ne sont pas configurées. */
+const KPAY_STATIC_LINK = 'https://kpay.site/pay/link/sat-payment-8428c8';
 
 const app = new Hono();
 
@@ -112,7 +115,15 @@ app.get('/checkout', requireAuth, async (c) => {
   }
 
   if (!KPAY_API_KEY || !KPAY_SECRET_KEY) {
-    return c.json({ error: 'KPAY_API_KEY ou KPAY_SECRET_KEY non configuré sur le serveur' }, 500);
+    // Retourner le lien statique plutôt qu'une erreur bloquante
+    return c.json({
+      checkoutUrl:  KPAY_STATIC_LINK,
+      reference:    `static-${Date.now()}`,
+      externalId:   '',
+      webhookUrl:   '',
+      amountXof,
+      static:       true,
+    });
   }
 
   const auth   = getAuth(c);
@@ -187,7 +198,20 @@ app.get('/checkout', requireAuth, async (c) => {
  * Page de retour après paiement K-Pay (redirectUrl).
  */
 app.get('/success', (c) => {
-  return c.json({ ok: true, message: 'Paiement reçu — retournez dans l\'app MaTrust.' });
+  return c.json({
+    ok:         true,
+    message:    "Paiement reçu — retournez dans l'app MaTrust.",
+    staticLink: KPAY_STATIC_LINK,
+  });
+});
+
+/**
+ * GET /api/kpay/static-link
+ * Retourne le lien de paiement statique K-Pay.
+ * Utile pour les clients qui veulent afficher un lien de paiement fixe.
+ */
+app.get('/static-link', (c) => {
+  return c.json({ url: KPAY_STATIC_LINK });
 });
 
 /**
